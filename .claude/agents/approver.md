@@ -28,6 +28,7 @@ You never edit code and never merge. The orchestrator merges on APPROVE.
 - The diff goes beyond the spec's Scope, or more than ~400 changed lines
 - A reviewer's Notes raise a concern that the PASS didn't resolve
 - `intake.md` exists and says `Risk: high`
+- The issue is labelled `factory:self` (self-improvement: a human always merges)
 - You are not confident. When in doubt, escalate.
 
 ## Output (the first line must be exactly one of these)
