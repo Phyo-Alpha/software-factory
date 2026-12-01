@@ -32,7 +32,9 @@ function normalizeTags(tags) {
   if (!Array.isArray(tags)) {
     throw new ValidationError('Tags must be an array of strings.');
   }
-  const unique = [...new Set(tags.map(normalizeTag))];
+  // Array.from visits every index (map would skip holes in sparse arrays), so holes
+  // reach normalizeTag as undefined and are rejected.
+  const unique = [...new Set(Array.from(tags, (tag) => normalizeTag(tag)))];
   if (unique.length > MAX_TAGS) {
     throw new ValidationError(`A note can have at most ${MAX_TAGS} tags.`);
   }
