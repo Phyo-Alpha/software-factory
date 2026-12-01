@@ -1,0 +1,29 @@
+name: checks
+
+# Same deterministic gate the factory runs locally. A PR can't be trusted
+# until this is green, whoever (human or agent) opened it.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: factory/checks.sh
+        run: bash factory/checks.sh
+        env:
+          TEST_HOST: 127.0.0.1

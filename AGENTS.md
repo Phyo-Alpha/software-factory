@@ -27,5 +27,7 @@ nothing repo-specific themselves.
 - Do not add dependencies without saying so in the spec or build notes.
 
 ## Factory
+- Push only through `bash factory/push.sh factory/<job-id> <worktree>`. Raw `git push` is denied, and `main` is never pushed by agents.
+- CI (`.github/workflows/checks.yml`) runs `factory/checks.sh` on every PR and push to `main`.
 - Runtime state (`factory/board.json`, `factory/jobs/*`) and worktrees (`.worktrees/`) are git-ignored.
 - `factory/`, `.claude/` and `AGENTS.md` are factory infrastructure. Feature jobs must not modify them.
