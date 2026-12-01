@@ -29,6 +29,10 @@ export function createNotesStore() {
       notes.set(note.id, note);
       return note;
     },
+
+    remove(id) {
+      return notes.delete(id);
+    },
   };
 }
 
