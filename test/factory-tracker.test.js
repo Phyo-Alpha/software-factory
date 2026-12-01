@@ -77,6 +77,18 @@ test('block posts the blocker internal id', async () => {
   assert.ok(post.includes('issue_id=333'));
 });
 
+test('create labels by kind: feature queued, epic and self not queued', async () => {
+  for (const [kind, label] of [['feature', 'factory'], ['epic', 'factory:epic'], ['self', 'factory:self']]) {
+    const { run, calls } = fakeGh([[/\/issues$/, issue({ number: 20 })]]);
+    const t = await createTracker({ run, repo: 'o/r' }).create('Title', 'Body', kind);
+    assert.equal(t.number, 20);
+    const args = calls[0];
+    assert.ok(args.includes(`labels[]=${label}`), kind);
+    assert.equal(args.filter((a) => a.startsWith('labels[]=')).length, 1, kind);
+  }
+  await assert.rejects(() => createTracker({ run: async () => '{}', repo: 'o/r' }).create('T', 'B', 'nope'), /unknown issue kind/);
+});
+
 test('toMarkdown includes blockers, parent epic context and comments', () => {
   const md = toMarkdown({
     ...toTask(issue()), body: 'Do X', blockedBy: [{ number: 3, state: 'closed' }], children: [],

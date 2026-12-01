@@ -1,7 +1,7 @@
 ---
 name: factory
 description: Run the software factory. Pulls ready GitHub issues (or takes a feature), runs intake, spec, build, a checks gate, four parallel ECC-powered reviews and an approver, then merges a PR or hands it to a human. Also plans epics into dependent sub-issues. Use when the user types /factory.
-argument-hint: "run [n] | plan <epic> | plan approve <epic> | <feature> | next | approve <job-id> | rework <job-id> <note> | status"
+argument-hint: "propose <idea> | run [n] | plan <epic> | plan approve <epic> | <feature> | next | approve <job-id> | rework <job-id> <note> | status"
 disable-model-invocation: true
 ---
 
@@ -17,6 +17,7 @@ Arguments: `$ARGUMENTS`
 
 | Input | Action |
 |-------|--------|
+| `propose <idea>` | Run the **`/grill` skill** (`.claude/skills/grill/SKILL.md`): interview the user, then file a feature, epic or `factory:self` issue. No agents and no board changes |
 | `run` | **Issue mode.** Work through the queue: repeatedly take the first task from `tracker ready` and run an **Issue job**, until the queue is empty or `maxJobsPerRun` jobs have run. Re-query after every job, because merges unblock dependents |
 | `run <n>` | One **Issue job** for issue `n` now, if it is ready |
 | `plan <n>` | **Epic planning.** Planner writes `factory/epics/<n>/plan.md`. Show the summary and stop for human review |
