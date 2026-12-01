@@ -9,6 +9,7 @@ const exec = promisify(execFile);
 export const LABELS = Object.freeze({
   queue: 'factory',
   epic: 'factory:epic',
+  self: 'factory:self',
   inProgress: 'factory:in-progress',
   needsHuman: 'factory:needs-human',
   needsInfo: 'factory:needs-info',
@@ -141,6 +142,14 @@ export function createTracker({ run = ghRunner, repo } = {}) {
       const blocker = await api(`issues/${blockerId}`);
       await api(`issues/${id}/dependencies/blocked_by`, ['-X', 'POST', '-F', `issue_id=${blocker.id}`]);
     },
+    /** New top-level issue. kind: 'feature' (queued), 'epic' (for /factory plan), 'self' (infra, not queued). */
+    async create(title, body, kind = 'feature') {
+      const labels = { feature: [LABELS.queue], epic: [LABELS.epic], self: [LABELS.self] }[kind];
+      if (!labels) throw new Error(`unknown issue kind: ${kind}`);
+      const fields = labels.flatMap((l) => ['-f', `labels[]=${l}`]);
+      return toTask(await api('issues', ['-X', 'POST', '-f', `title=${title}`, '-f', `body=${body}`, ...fields]));
+    },
+
     async children(id) {
       return (await api(`issues/${id}/sub_issues`)).map(toTask);
     },

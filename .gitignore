@@ -4,6 +4,7 @@ factory/board.json
 factory/jobs/*
 !factory/jobs/.gitkeep
 factory/epics/
+factory/proposals/
 .claude/settings.local.json
 .playwright-mcp/
 .env

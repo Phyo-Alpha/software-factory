@@ -47,6 +47,12 @@ claude                        # in another terminal
 
 ## Commands
 
+**Propose (grill).** Not sure what you want yet? `/grill <idea>` (or
+`/factory propose <idea>`) interviews you in short multiple-choice rounds:
+problem, edge cases, constraints, size. It then files a ready-to-build issue
+(`factory`), an epic (`factory:epic`, then `/factory plan`), or a `factory:self`
+issue. It also triggers by itself when you describe a new feature in this repo.
+
 **Issue mode (v2).** Label GitHub issues `factory` and the factory builds them
 as PRs that close the issue:
 ```

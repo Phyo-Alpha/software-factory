@@ -13,6 +13,7 @@
 //   createChild(parentId, title, body) -> Task   new queued sub-task of an epic
 //   block(id, blockerId)         -> id is blocked by blockerId
 //   children(id)                 -> Task[]
+//   create(title, body, kind)    -> Task     kind: 'feature' (queued) | 'epic' | 'self'
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -27,7 +28,8 @@ const USAGE = `usage: node factory/tracker/index.mjs <command> [args]
   comment <id> <textFile>                  post a factory comment (text read from a file)
   create-child <parentId> <title> <bodyFile>  queue a sub-task under an epic
   block <id> <blockerId>                   id is blocked by blockerId
-  children <id>                            JSON list of sub-tasks`;
+  children <id>                            JSON list of sub-tasks
+  create <title> <bodyFile> [--epic|--self]  new issue: queued feature, epic, or factory:self`;
 
 const configUrl = new URL('../config.json', import.meta.url);
 
@@ -83,6 +85,11 @@ async function main([command, ...args]) {
     case 'create-child': need(3); return print(await tracker.createChild(args[0], args[1], await text(args[2])));
     case 'block': need(2); return tracker.block(args[0], args[1]);
     case 'children': need(1); return print(await tracker.children(args[0]));
+    case 'create': {
+      need(2);
+      const kind = args.includes('--epic') ? 'epic' : args.includes('--self') ? 'self' : 'feature';
+      return print(await tracker.create(args[0], await text(args[1]), kind));
+    }
     default: throw new Error(USAGE);
   }
 }
