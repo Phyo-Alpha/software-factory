@@ -46,3 +46,59 @@ test('unknown routes return 404 JSON', async () => {
   const res = await fetch(`${base}/nope`);
   assert.equal(res.status, 404);
 });
+
+async function createNote(text) {
+  const res = await fetch(`${base}/api/notes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  return (await res.json()).note;
+}
+
+test('DELETE /api/notes/:id returns 204 with an empty body and removes the note', async () => {
+  const note = await createNote('to delete');
+  const res = await fetch(`${base}/api/notes/${note.id}`, { method: 'DELETE' });
+  assert.equal(res.status, 204);
+  assert.equal(await res.text(), '');
+  const { notes } = await (await fetch(`${base}/api/notes`)).json();
+  assert.ok(!notes.some((n) => n.id === note.id));
+});
+
+test('DELETE /api/notes/:id returns 404 JSON naming the id for an unknown note', async () => {
+  const res = await fetch(`${base}/api/notes/999999`, { method: 'DELETE' });
+  assert.equal(res.status, 404);
+  const { error } = await res.json();
+  assert.match(error, /999999/);
+  assert.match(error, /refresh/i);
+});
+
+test('deleting the same note twice returns 204 then 404', async () => {
+  const note = await createNote('twice');
+  const first = await fetch(`${base}/api/notes/${note.id}`, { method: 'DELETE' });
+  assert.equal(first.status, 204);
+  await first.text();
+  const second = await fetch(`${base}/api/notes/${note.id}`, { method: 'DELETE' });
+  assert.equal(second.status, 404);
+  assert.match((await second.json()).error, new RegExp(String(note.id)));
+});
+
+test('DELETE /api/notes/:id rejects malformed ids with 400 JSON', async () => {
+  for (const id of ['abc', '0', '-1', '1.5']) {
+    const res = await fetch(`${base}/api/notes/${id}`, { method: 'DELETE' });
+    assert.equal(res.status, 400, `id ${id}`);
+    const body = await res.text();
+    const { error } = JSON.parse(body);
+    assert.match(error, /positive integer/, `id ${id}`);
+    assert.doesNotMatch(body, /\bat\s.+:\d+:\d+/, `id ${id} leaked a stack trace`);
+  }
+});
+
+test('GET / serves a page script with a labelled Delete button per note', async () => {
+  const html = await (await fetch(`${base}/`)).text();
+  assert.match(html, /method: 'DELETE'/);
+  assert.match(html, /fetch\('\/api\/notes\/' \+ /);
+  assert.match(html, /Delete note: /);
+  assert.match(html, /'Delete'/);
+  assert.match(html, /type = 'button'|'type', 'button'/);
+});
