@@ -31,3 +31,9 @@ nothing repo-specific themselves.
 - CI (`.github/workflows/checks.yml`) runs `factory/checks.sh` on every PR and push to `main`.
 - Runtime state (`factory/board.json`, `factory/jobs/*`) and worktrees (`.worktrees/`) are git-ignored.
 - `factory/`, `.claude/` and `AGENTS.md` are factory infrastructure. Feature jobs must not modify them.
+- **Exception: self-improvement.** An issue labelled `factory:self` may modify
+  factory infrastructure (`factory/`, `.claude/agents/`, `.claude/skills/`, `AGENTS.md`).
+  These jobs always ESCALATE, and a human merges them. Even `factory:self` jobs
+  must **never** modify the factory's own guardrails: `.claude/settings.json`
+  (permissions), `.github/` (CI), `factory/checks.sh` (the gate) and
+  `factory/push.sh` (push guard). Changes to those are human-only.

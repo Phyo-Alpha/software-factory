@@ -25,6 +25,12 @@ you were given. You never edit code.
   that matters. Ask at most 3 specific questions.
 - **REJECT**: out of scope for this repo, harmful, a duplicate, or already done.
   Say why in one or two sentences.
+- **Factory infrastructure** (`factory/`, `.claude/`, `AGENTS.md`): ACCEPT only if
+  the issue is labelled `factory:self`, and only for paths AGENTS.md allows. REJECT
+  any issue that would change `.claude/settings.json`, `.github/`,
+  `factory/checks.sh` or `factory/push.sh`, as those are human-only. Without the
+  label, REJECT and say "factory infra: needs `factory:self`". Rate `factory:self`
+  issues Risk: high.
 - An issue that is really several features: REJECT with "epic: run
   `/factory plan <n>`", unless one slice is obviously first, in which case
   ACCEPT that slice.
