@@ -5,6 +5,7 @@ import { createNotesStore, ValidationError } from './notes.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 const MAX_BODY_BYTES = 10_000;
+const NOTE_PATH = /^\/api\/notes\/([^/]+)$/;
 
 function sendJson(res, status, payload) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -26,6 +27,14 @@ async function readJsonBody(req) {
   }
 }
 
+function parseNoteId(raw) {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new ValidationError('Note id must be a positive integer.');
+  }
+  return id;
+}
+
 export function createApp(store = createNotesStore()) {
   return createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -36,6 +45,15 @@ export function createApp(store = createNotesStore()) {
       if (url.pathname === '/api/notes' && req.method === 'POST') {
         const body = await readJsonBody(req);
         return sendJson(res, 201, { note: store.add(body.text) });
+      }
+      const noteMatch = url.pathname.match(NOTE_PATH);
+      if (noteMatch && req.method === 'DELETE') {
+        const id = parseNoteId(noteMatch[1]);
+        if (!store.remove(id)) {
+          return sendJson(res, 404, { error: `Note ${id} not found. It may already be deleted; refresh the list.` });
+        }
+        res.writeHead(204);
+        return res.end();
       }
       if (url.pathname === '/' && req.method === 'GET') {
         const html = await readFile(`${PUBLIC_DIR}index.html`);

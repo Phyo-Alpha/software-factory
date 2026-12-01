@@ -28,3 +28,14 @@ test('stored notes are immutable', () => {
   const note = createNotesStore().add('frozen');
   assert.throws(() => { note.text = 'changed'; }, TypeError);
 });
+
+test('remove deletes a note by id and reports whether it existed', () => {
+  const store = createNotesStore();
+  const a = store.add('A');
+  const b = store.add('B');
+  assert.equal(store.remove(a.id), true);
+  assert.deepEqual(store.list(), [b]);
+  assert.equal(store.remove(a.id), false);
+  assert.equal(store.remove(999999), false);
+  assert.deepEqual(store.list(), [b]);
+});

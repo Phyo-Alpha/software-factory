@@ -39,8 +39,30 @@
         time.dateTime = note.createdAt;
         time.textContent = new Date(note.createdAt).toLocaleString();
         li.append(time);
+        li.append(createDeleteButton(note));
         return li;
       }));
+    }
+
+    function createDeleteButton(note) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Delete';
+      button.setAttribute('aria-label', 'Delete note: ' + note.text);
+      button.addEventListener('click', () => deleteNote(note.id, button));
+      return button;
+    }
+
+    async function deleteNote(id, button) {
+      button.disabled = true;
+      const res = await fetch('/api/notes/' + id, { method: 'DELETE' });
+      if (!res.ok) {
+        error.textContent = (await res.json()).error;
+        button.disabled = false;
+        return;
+      }
+      error.textContent = '';
+      await load();
     }
 
     async function load() {
