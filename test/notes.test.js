@@ -156,6 +156,18 @@ test('add rejects tag arrays that contain non-strings', () => {
   assert.deepEqual(store.list(), []);
 });
 
+test('add rejects sparse tag arrays because holes are not strings', () => {
+  const store = createNotesStore();
+  // Array.prototype.map skips holes, so each slot must be visited explicitly.
+  for (const bad of [[,], [, 'a'], ['a', , 'b']]) {
+    assert.throws(() => store.add('x', bad), {
+      name: 'ValidationError',
+      message: 'Each tag must be a string.',
+    });
+  }
+  assert.deepEqual(store.list(), []);
+});
+
 test('failed adds store nothing and do not use up ids', () => {
   const store = createNotesStore();
   const first = store.add('first', ['work']);
