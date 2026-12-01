@@ -5,6 +5,12 @@
   },
   "permissions": {
     "allow": [
+      "Bash(bash factory/checks.sh*)",
+      "Bash(bash factory/push.sh factory/*)",
+      "Bash(gh issue *)",
+      "Bash(gh pr view*)",
+      "Bash(gh pr checks*)",
+      "Bash(npm test*)",
       "Bash(git status*)",
       "Bash(git -C * status*)",
       "Bash(git diff*)",
@@ -20,8 +26,6 @@
       "Bash(git worktree*)",
       "Bash(git -C * worktree*)",
       "Bash(git merge*)",
-      "Bash(bash factory/checks.sh*)",
-      "Bash(npm test*)",
       "Bash(npm run lint*)",
       "Bash(node --test*)",
       "Edit(factory/**)",
