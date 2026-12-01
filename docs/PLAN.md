@@ -48,7 +48,15 @@ or `ecc:postgres-patterns` when the repo has SQL.
 - Merge to `main` re-runs checks on the merge result before committing
 - Live dashboard (`npm run factory:dashboard` → http://[::1]:8000)
 
-### v2: issue-driven (next)
+### v2 progress
+- [x] Step 1: CI workflow, guarded `push.sh`, labels (PR #1)
+- [x] Step 2: tracker adapter (`factory/tracker/`, GitHub implementation), intake and
+      planner agents, epics as sub-issues with blocked-by links, draft PR → merge after CI.
+      Linear can be swapped in later by adding `factory/tracker/linear.mjs`
+- [ ] Step 3: per-job `job.json` + concurrency (`/factory run` N at a time) + resume
+- [ ] Step 4: route reviewers by surface (from intake's `Surfaces:`)
+
+### v2: issue-driven (original outline)
 - **Intake agent:** reads GitHub issues labeled `factory` and returns
   ACCEPT, NEEDS-INFO or REJECT with a risk rating and the affected surfaces
 - **Route step (script):** picks reviewers by surface. UI changes get ux+ui,

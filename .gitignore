@@ -3,6 +3,7 @@ node_modules/
 factory/board.json
 factory/jobs/*
 !factory/jobs/.gitkeep
+factory/epics/
 .claude/settings.local.json
 .playwright-mcp/
 .env
