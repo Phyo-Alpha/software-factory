@@ -1,6 +1,8 @@
 {
+  "tracker": "github",
   "maxReworkRounds": 2,
   "maxGateRetries": 2,
+  "maxJobsPerRun": 10,
   "dashboardPort": 8000,
   "reviewers": ["security", "ux", "ui", "code"]
 }

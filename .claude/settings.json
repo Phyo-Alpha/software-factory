@@ -5,6 +5,12 @@
   },
   "permissions": {
     "allow": [
+      "Bash(node factory/tracker/index.mjs *)",
+      "Bash(node factory/pr.mjs *)",
+      "Bash(git fetch*)",
+      "Bash(git pull --ff-only*)",
+      "Bash(git -C * fetch*)",
+      "Bash(git -C * merge*)",
       "Bash(bash factory/checks.sh*)",
       "Bash(bash factory/push.sh factory/*)",
       "Bash(gh issue *)",

@@ -47,25 +47,47 @@ claude                        # in another terminal
 
 ## Commands
 
+**Issue mode (v2).** Label GitHub issues `factory` and the factory builds them
+as PRs that close the issue:
+```
+/factory run                     work through ready issues (labelled, open, no open blockers)
+/factory run <n>                 one issue now
+/factory plan <epic#>            planner breaks an epic into sub-tasks (writes factory/epics/<n>/plan.md)
+/factory plan approve <epic#>    file them as sub-issues with blocked-by links
+```
+An issue goes through intake (ACCEPT / NEEDS-INFO / REJECT), then spec, build,
+checks, reviews and approver. The result is a draft PR, then a merge after CI,
+or `factory:needs-human`. Blocked sub-issues are never picked up, so a merge
+unblocks the next step automatically.
+
+**Local mode (v1)** still works without GitHub:
 ```
 /factory <feature>               new job through the loop
 /factory next                    first unchecked item in factory/backlog.md
-/factory approve <job-id>        merge a needs-human job
+/factory approve <job-id>        merge a needs-human job (PR or local)
 /factory rework <job-id> <note>  send a job back with your feedback
-/factory status                  table of jobs
+/factory status                  table of jobs + ready issues
 ```
+
+**Labels:** `factory` (queue), `factory:in-progress`, `factory:needs-info` (remove
+it after answering to re-queue), `factory:needs-human`.
 
 ## Layout
 
 ```
 .claude/skills/factory/SKILL.md   orchestrator (only writer of board.json)
-.claude/agents/*.md               7 agents, each writes exactly one file
-.claude/settings.json             permissions (push denied) + GateGuard tuning
+.claude/agents/*.md               9 agents (intake, planner, spec-writer, builder, 4 reviewers, approver)
+.claude/settings.json             permissions (raw push denied) + GateGuard tuning
+.github/workflows/checks.yml      CI: same gate on every PR
 factory/checks.sh                 deterministic gate: lint + tests
-factory/config.json               maxReworkRounds, maxGateRetries
+factory/push.sh                   the only way agents push (factory/* branches, never force)
+factory/pr.mjs                    draft PR "Closes #n", ready, merge-after-CI
+factory/tracker/                  tracker adapter: index.mjs (interface + CLI), github.mjs
+factory/config.json               tracker, maxReworkRounds, maxGateRetries, maxJobsPerRun
 factory/backlog.md                queue for /factory next
 factory/dashboard.html + serve.mjs  live board (zero deps, read-only, loopback only)
-factory/jobs/<id>/                spec.md, build.md, round-N/{checks,review-*}.md, decision.md
+factory/jobs/<id>/                issue.md, intake.md, spec.md, build.md, round-N/{checks,review-*}.md, decision.md
+factory/epics/<n>/                epic.md, plan.md, filed.json (git-ignored)
 .worktrees/<id>/                  one git worktree per job (git-ignored)
 AGENTS.md                         stack, commands and conventions every agent reads first
 docs/PLAN.md                      design and the v2/v3 roadmap

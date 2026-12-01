@@ -29,7 +29,7 @@
   .stat b { display: block; font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
   .stat.alert b { color: var(--human); }
 
-  main { display: grid; grid-template-columns: repeat(7, minmax(168px, 1fr)); gap: 10px; padding: 20px 24px; overflow-x: auto; }
+  main { display: grid; grid-template-columns: repeat(8, minmax(160px, 1fr)); gap: 10px; padding: 20px 24px; overflow-x: auto; }
   .col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 60vh; display: flex; flex-direction: column; }
   .col h2 { display: flex; justify-content: space-between; margin: 0; padding: 12px 14px; font-size: 12px; font-weight: 600;
             text-transform: uppercase; letter-spacing: .6px; color: var(--muted); border-bottom: 1px solid var(--line); }
@@ -73,6 +73,8 @@
   aside header { grid-column: 1 / -1; padding: 14px 18px; }
   aside header h3 { margin: 0; font-size: 15px; }
   aside header p { margin: 2px 0 0; font: 12px var(--mono); color: var(--muted); }
+  .links a { color: var(--active); text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
   .close { margin-left: auto; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 6px;
            padding: 4px 10px; cursor: pointer; font: inherit; }
   nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 8px; }
@@ -111,7 +113,7 @@
 
 <aside id="drawer" aria-hidden="true">
   <header style="display:flex;align-items:center;gap:12px">
-    <div><h3 id="d-title"></h3><p id="d-sub"></p></div>
+    <div><h3 id="d-title"></h3><p id="d-sub"></p><p id="d-links" class="links"></p></div>
     <button class="close" id="d-close">Close · Esc</button>
   </header>
   <nav id="d-nav"></nav>
@@ -119,12 +121,15 @@
 </aside>
 
 <script>
+// Columns; a column can hold several stages (Done = merged + rejected).
 const STAGES = [
-  ['spec', 'Spec'], ['build', 'Build'], ['checks', 'Checks'], ['review', 'Review'],
-  ['approve', 'Approve'], ['needs-human', 'Needs human'], ['merged', 'Merged'],
+  ['intake', 'Intake', ['intake']], ['spec', 'Spec', ['spec']], ['build', 'Build', ['build']],
+  ['checks', 'Checks', ['checks']], ['review', 'Review', ['review']], ['approve', 'Approve', ['approve']],
+  ['needs-human', 'Needs human', ['needs-human']], ['merged', 'Done', ['merged', 'rejected']],
 ];
 const REVIEWERS = [['security', 'SEC'], ['ux', 'UX'], ['ui', 'UI'], ['code', 'CODE']];
-const TERMINAL = new Set(['merged', 'needs-human']);
+const TERMINAL = new Set(['merged', 'needs-human', 'rejected']);
+const safeUrl = (u) => (/^https:\/\/github\.com\//.test(u ?? '') ? u : null);
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -154,7 +159,7 @@ function card(job) {
   return `<button class="card${working ? ' working' : ''}${job.stage === 'needs-human' ? ' human' : ''}" data-id="${esc(job.id)}">
     <div class="id">${esc(job.id)}</div>
     <div class="title">${esc(job.title)}</div>
-    <div class="meta"><span class="pill">round ${esc(job.round ?? 1)}</span>${checks}<span class="ago">${esc(ago(job.updated))}</span></div>
+    <div class="meta">${job.issue ? `<span class="pill">#${esc(job.issue)}</span>` : ''}${job.pr ? '<span class="pill">PR</span>' : ''}${job.stage === 'rejected' ? '<span class="pill" style="color:var(--fail)">rejected</span>' : ''}<span class="pill">round ${esc(job.round ?? 1)}</span>${checks}<span class="ago">${esc(ago(job.updated))}</span></div>
     <div class="chips">${chips}</div>
     ${job.reason ? `<div class="reason">${esc(job.reason)}</div>` : ''}
   </button>`;
@@ -165,8 +170,8 @@ function render() {
   if (jobs.length === 0) {
     board.innerHTML = `<div class="empty">No jobs yet. In Claude Code run <code>/factory &lt;feature&gt;</code> or <code>/factory next</code>.</div>`;
   } else {
-    board.innerHTML = STAGES.map(([stage, label]) => {
-      const list = jobs.filter((j) => j.stage === stage);
+    board.innerHTML = STAGES.map(([stage, label, members]) => {
+      const list = jobs.filter((j) => members.includes(j.stage));
       return `<section class="col" data-stage="${stage}"><h2>${label}<span>${list.length}</span></h2>
         <div class="cards">${list.map(card).join('')}</div></section>`;
     }).join('');
@@ -174,6 +179,15 @@ function render() {
   $('#s-active').textContent = jobs.filter((j) => !TERMINAL.has(j.stage)).length;
   $('#s-human').textContent = jobs.filter((j) => j.stage === 'needs-human').length;
   $('#s-merged').textContent = jobs.filter((j) => j.stage === 'merged').length;
+}
+
+function linksFor(job) {
+  const links = [];
+  if (job?.issue && safeUrl(job.pr)) {
+    links.push(`<a href="${esc(job.pr.replace(/\/pull\/\d+$/, `/issues/${Number(job.issue)}`))}" target="_blank" rel="noopener">issue #${esc(job.issue)}</a>`);
+  }
+  if (safeUrl(job?.pr)) links.push(`<a href="${esc(job.pr)}" target="_blank" rel="noopener">pull request</a>`);
+  return links.join(' · ');
 }
 
 async function poll() {
@@ -255,6 +269,7 @@ async function refreshDrawer() {
   if (job) {
     $('#d-title').textContent = job.title;
     $('#d-sub').textContent = `${job.id} · ${job.branch ?? ''} · ${job.stage}`;
+    $('#d-links').innerHTML = linksFor(job);
   }
   const res = await fetch(`api/files?job=${encodeURIComponent(openJob)}`, { cache: 'no-store' });
   const { files = [] } = res.ok ? await res.json() : {};
