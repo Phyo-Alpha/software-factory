@@ -1,0 +1,31 @@
+# AGENTS.md
+
+Read by every factory agent before it starts. Keep it accurate. The agents carry
+nothing repo-specific themselves.
+
+## Stack
+- Node.js ≥ 20, ES modules, **zero runtime dependencies** (only `node:` built-ins).
+- `src/notes.js`: in-memory notes store (pure, frozen objects, `ValidationError`).
+- `src/server.js`: `node:http` JSON API plus serving `public/index.html`. `createApp(store)` is exported for tests.
+- `public/index.html`: a single page with vanilla JS, no framework or build step.
+
+## Commands
+| Purpose | Command |
+|---------|---------|
+| Fresh checkout setup | none (no dependencies) |
+| Dev server | `PORT=3000 npm start` → http://[::1]:3000 (binds IPv6 loopback; `HOST=127.0.0.1` to override) |
+| Tests | `npm test` (`node --test "test/**/*.test.js"`) |
+| Lint | `npm run lint` (syntax check) |
+| Full gate | `bash factory/checks.sh` (must pass before review and merge) |
+
+## Conventions
+- Tests live in `test/*.test.js` and use `node:test` with `node:assert/strict`. Server tests start `createApp()` on port 0 on `::1` and fetch `http://[::1]:<port>`. IPv4 loopback is blocked in this VPS sandbox, so always use IPv6 loopback.
+- API errors: JSON `{ "error": "<human readable, says how to fix>" }` with a 4xx status. Never leak stack traces.
+- Validate all input at the boundary. Cap body sizes. Keep store objects immutable.
+- UI: semantic HTML, labelled controls, `aria-live` for async updates, respect `color-scheme`.
+- Use `textContent` for user content, never `innerHTML`.
+- Do not add dependencies without saying so in the spec or build notes.
+
+## Factory
+- Runtime state (`factory/board.json`, `factory/jobs/*`) and worktrees (`.worktrees/`) are git-ignored.
+- `factory/`, `.claude/` and `AGENTS.md` are factory infrastructure. Feature jobs must not modify them.

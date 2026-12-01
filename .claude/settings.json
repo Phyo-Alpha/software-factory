@@ -1,0 +1,41 @@
+{
+  "env": {
+    "ECC_DISABLED_HOOKS": "pre:edit-write:gateguard-fact-force",
+    "GATEGUARD_BASH_ROUTINE_DISABLED": "1"
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git status*)",
+      "Bash(git -C * status*)",
+      "Bash(git diff*)",
+      "Bash(git -C * diff*)",
+      "Bash(git log*)",
+      "Bash(git -C * log*)",
+      "Bash(git add*)",
+      "Bash(git -C * add*)",
+      "Bash(git commit*)",
+      "Bash(git -C * commit*)",
+      "Bash(git rev-parse*)",
+      "Bash(git branch*)",
+      "Bash(git worktree*)",
+      "Bash(git -C * worktree*)",
+      "Bash(git merge*)",
+      "Bash(bash factory/checks.sh*)",
+      "Bash(npm test*)",
+      "Bash(npm run lint*)",
+      "Bash(node --test*)",
+      "Edit(factory/**)",
+      "Write(factory/**)",
+      "Edit(.worktrees/**)",
+      "Write(.worktrees/**)"
+    ],
+    "deny": [
+      "Bash(git push*)",
+      "Bash(git -C * push*)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean*)",
+      "Bash(git branch -D*)",
+      "Bash(git merge*--strategy*ours*)"
+    ]
+  }
+}

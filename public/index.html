@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notes</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 36rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+    form { display: flex; gap: .5rem; }
+    input { flex: 1; padding: .5rem .75rem; font: inherit; }
+    button { padding: .5rem 1rem; font: inherit; cursor: pointer; }
+    ul { list-style: none; padding: 0; }
+    li { padding: .75rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+    time { display: block; font-size: .8rem; opacity: .65; }
+    [role="alert"] { color: #c0392b; min-height: 1.5rem; }
+  </style>
+</head>
+<body>
+  <h1>Notes</h1>
+  <form id="note-form">
+    <input id="note-text" name="text" placeholder="Write a note…" aria-label="New note" maxlength="500" required>
+    <button type="submit">Add</button>
+  </form>
+  <p id="error" role="alert"></p>
+  <ul id="notes" aria-live="polite"></ul>
+
+  <script type="module">
+    const list = document.querySelector('#notes');
+    const form = document.querySelector('#note-form');
+    const input = document.querySelector('#note-text');
+    const error = document.querySelector('#error');
+
+    function render(notes) {
+      list.replaceChildren(...notes.map((note) => {
+        const li = document.createElement('li');
+        li.textContent = note.text;
+        const time = document.createElement('time');
+        time.dateTime = note.createdAt;
+        time.textContent = new Date(note.createdAt).toLocaleString();
+        li.append(time);
+        return li;
+      }));
+    }
+
+    async function load() {
+      const res = await fetch('/api/notes');
+      render((await res.json()).notes);
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      error.textContent = '';
+      const res = await fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: input.value }),
+      });
+      if (!res.ok) {
+        error.textContent = (await res.json()).error;
+        return;
+      }
+      input.value = '';
+      await load();
+    });
+
+    load();
+  </script>
+</body>
+</html>

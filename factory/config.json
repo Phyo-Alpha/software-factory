@@ -1,0 +1,6 @@
+{
+  "maxReworkRounds": 2,
+  "maxGateRetries": 2,
+  "dashboardPort": 8000,
+  "reviewers": ["security", "ux", "ui", "code"]
+}

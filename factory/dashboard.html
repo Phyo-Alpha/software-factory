@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Factory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2358a6ff'/%3E%3Cpath d='M3 12V7l3 2V7l3 2V4h4v8z' fill='%230d0f12'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f12; --panel: #14171c; --card: #1a1e24; --line: #262b33;
+    --text: #e6e8eb; --muted: #8b939e; --faint: #5b636e;
+    --pass: #3fb950; --changes: #d29922; --fail: #f85149; --active: #58a6ff; --human: #f85149;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; }
+  header { display: flex; align-items: center; gap: 24px; padding: 18px 28px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
+  h1 small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .live { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-left: auto; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .live.ok .dot { background: var(--pass); box-shadow: 0 0 0 0 rgb(63 185 80 / .6); animation: ping 2s infinite; }
+  .live.err .dot { background: var(--fail); }
+  @keyframes ping { 70% { box-shadow: 0 0 0 7px rgb(63 185 80 / 0); } 100% { box-shadow: 0 0 0 0 rgb(63 185 80 / 0); } }
+  .stats { display: flex; gap: 18px; }
+  .stat { font-size: 12px; color: var(--muted); }
+  .stat b { display: block; font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .stat.alert b { color: var(--human); }
+
+  main { display: grid; grid-template-columns: repeat(7, minmax(168px, 1fr)); gap: 10px; padding: 20px 24px; overflow-x: auto; }
+  .col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 60vh; display: flex; flex-direction: column; }
+  .col h2 { display: flex; justify-content: space-between; margin: 0; padding: 12px 14px; font-size: 12px; font-weight: 600;
+            text-transform: uppercase; letter-spacing: .6px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .col h2 span { font-variant-numeric: tabular-nums; color: var(--faint); }
+  .col[data-stage="needs-human"] h2 { color: var(--human); }
+  .col[data-stage="merged"] h2 { color: var(--pass); }
+  .cards { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+
+  .card { position: relative; overflow: hidden; text-align: left; width: 100%; background: var(--card); color: inherit;
+          border: 1px solid var(--line); border-radius: 8px; padding: 12px; cursor: pointer; font: inherit;
+          transition: border-color .15s, transform .15s; }
+  .card:hover { border-color: #3a414c; transform: translateY(-1px); }
+  .card:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+  .card.working::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px;
+          background: linear-gradient(90deg, transparent, var(--active), transparent); background-size: 50% 100%;
+          background-repeat: no-repeat; animation: sweep 1.6s linear infinite; }
+  @keyframes sweep { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+  .card.human { border-color: rgb(248 81 73 / .55); box-shadow: 0 0 0 1px rgb(248 81 73 / .25), 0 0 18px rgb(248 81 73 / .12); }
+  .card .id { font: 11px var(--mono); color: var(--faint); }
+  .card .title { margin: 2px 0 10px; font-weight: 600; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+  .chips { display: flex; gap: 4px; margin-top: 8px; }
+  .chip { flex: 1; text-align: center; font-size: 10.5px; font-weight: 600; padding: 3px 0; border-radius: 5px;
+          border: 1px solid var(--line); color: var(--faint); }
+  .chip.PASS { background: rgb(63 185 80 / .14); border-color: rgb(63 185 80 / .45); color: var(--pass); }
+  .chip.CHANGES { background: rgb(210 153 34 / .14); border-color: rgb(210 153 34 / .45); color: var(--changes); }
+  .chip.FAIL { background: rgb(248 81 73 / .14); border-color: rgb(248 81 73 / .45); color: var(--fail); }
+  .chip.pending.live { animation: blink 1.2s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .45; } }
+  .reason { margin-top: 8px; font-size: 12px; color: #ffa198; }
+  .ago { margin-left: auto; color: var(--faint); }
+
+  .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 80px 0; }
+  .empty code { font-family: var(--mono); background: var(--card); padding: 2px 6px; border-radius: 4px; color: var(--text); }
+
+  aside { position: fixed; inset: 0 0 0 auto; width: min(820px, 92vw); background: var(--panel); border-left: 1px solid var(--line);
+          display: grid; grid-template-columns: 200px 1fr; grid-template-rows: auto 1fr; transform: translateX(100%);
+          transition: transform .2s ease; box-shadow: -20px 0 40px rgb(0 0 0 / .4); }
+  aside.open { transform: none; }
+  aside header { grid-column: 1 / -1; padding: 14px 18px; }
+  aside header h3 { margin: 0; font-size: 15px; }
+  aside header p { margin: 2px 0 0; font: 12px var(--mono); color: var(--muted); }
+  .close { margin-left: auto; background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 6px;
+           padding: 4px 10px; cursor: pointer; font: inherit; }
+  nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 8px; }
+  nav button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--muted);
+               font: 12px var(--mono); padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+  nav button:hover { color: var(--text); background: var(--card); }
+  nav button[aria-current="true"] { color: var(--text); background: var(--card); }
+  nav .group { font-size: 10px; text-transform: uppercase; letter-spacing: .6px; color: var(--faint); margin: 10px 8px 4px; }
+  article { overflow-y: auto; padding: 18px 24px 40px; }
+  article h1, article h2, article h3 { margin: 1.1em 0 .4em; line-height: 1.25; }
+  article h1 { font-size: 18px; } article h2 { font-size: 15px; } article h3 { font-size: 13px; }
+  article pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; overflow-x: auto; font: 12px var(--mono); }
+  article code { font-family: var(--mono); font-size: 12px; background: var(--card); padding: 1px 5px; border-radius: 4px; }
+  article pre code { background: none; padding: 0; }
+  article table { border-collapse: collapse; font-size: 12px; }
+  article td, article th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+  .verdict { display: inline-block; font: 600 12px var(--mono); padding: 4px 10px; border-radius: 6px; margin-bottom: 6px; }
+  .verdict.good { background: rgb(63 185 80 / .15); color: var(--pass); }
+  .verdict.warn { background: rgb(210 153 34 / .15); color: var(--changes); }
+  .verdict.bad { background: rgb(248 81 73 / .15); color: var(--fail); }
+  @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Software Factory<small>Claude Code · ECC-powered agents</small></h1>
+  <div class="stats" aria-live="polite">
+    <div class="stat"><b id="s-active">0</b>in progress</div>
+    <div class="stat alert"><b id="s-human">0</b>need you</div>
+    <div class="stat"><b id="s-merged">0</b>merged</div>
+  </div>
+  <div class="live" id="live"><span class="dot"></span><span id="live-text">connecting…</span></div>
+</header>
+
+<main id="board"></main>
+
+<aside id="drawer" aria-hidden="true">
+  <header style="display:flex;align-items:center;gap:12px">
+    <div><h3 id="d-title"></h3><p id="d-sub"></p></div>
+    <button class="close" id="d-close">Close · Esc</button>
+  </header>
+  <nav id="d-nav"></nav>
+  <article id="d-body"></article>
+</aside>
+
+<script>
+const STAGES = [
+  ['spec', 'Spec'], ['build', 'Build'], ['checks', 'Checks'], ['review', 'Review'],
+  ['approve', 'Approve'], ['needs-human', 'Needs human'], ['merged', 'Merged'],
+];
+const REVIEWERS = [['security', 'SEC'], ['ux', 'UX'], ['ui', 'UI'], ['code', 'CODE']];
+const TERMINAL = new Set(['merged', 'needs-human']);
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let jobs = [];
+let openJob = null;
+let openFile = null;
+let lastFiles = '';
+
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  if (!iso || Number.isNaN(s)) return '';
+  if (s < 60) return `${Math.round(s)}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  return `${Math.round(s / 3600)}h ago`;
+}
+
+function card(job) {
+  const working = !TERMINAL.has(job.stage);
+  const reviews = job.reviews ?? {};
+  const chips = REVIEWERS.map(([key, label]) => {
+    const v = reviews[key] ?? 'pending';
+    const live = v === 'pending' && job.stage === 'review' ? ' live' : '';
+    return `<span class="chip ${esc(v)}${live}" title="${esc(key)}: ${esc(v)}">${label}</span>`;
+  }).join('');
+  const checks = job.checks && job.checks !== 'pending'
+    ? `<span class="pill" style="color:var(--${job.checks === 'PASS' ? 'pass' : 'fail'})">checks ${esc(job.checks)}</span>` : '';
+  return `<button class="card${working ? ' working' : ''}${job.stage === 'needs-human' ? ' human' : ''}" data-id="${esc(job.id)}">
+    <div class="id">${esc(job.id)}</div>
+    <div class="title">${esc(job.title)}</div>
+    <div class="meta"><span class="pill">round ${esc(job.round ?? 1)}</span>${checks}<span class="ago">${esc(ago(job.updated))}</span></div>
+    <div class="chips">${chips}</div>
+    ${job.reason ? `<div class="reason">${esc(job.reason)}</div>` : ''}
+  </button>`;
+}
+
+function render() {
+  const board = $('#board');
+  if (jobs.length === 0) {
+    board.innerHTML = `<div class="empty">No jobs yet. In Claude Code run <code>/factory &lt;feature&gt;</code> or <code>/factory next</code>.</div>`;
+  } else {
+    board.innerHTML = STAGES.map(([stage, label]) => {
+      const list = jobs.filter((j) => j.stage === stage);
+      return `<section class="col" data-stage="${stage}"><h2>${label}<span>${list.length}</span></h2>
+        <div class="cards">${list.map(card).join('')}</div></section>`;
+    }).join('');
+  }
+  $('#s-active').textContent = jobs.filter((j) => !TERMINAL.has(j.stage)).length;
+  $('#s-human').textContent = jobs.filter((j) => j.stage === 'needs-human').length;
+  $('#s-merged').textContent = jobs.filter((j) => j.stage === 'merged').length;
+}
+
+async function poll() {
+  const live = $('#live');
+  try {
+    const res = await fetch('board.json', { cache: 'no-store' });
+    if (res.status === 404) { jobs = []; live.className = 'live ok'; $('#live-text').textContent = 'live · no board yet'; }
+    else {
+      if (!res.ok) throw new Error(res.status);
+      jobs = ((await res.json()).jobs ?? []).slice().sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+      live.className = 'live ok';
+      $('#live-text').textContent = `live · ${new Date().toLocaleTimeString()}`;
+    }
+    render();
+    if (openJob) await refreshDrawer();
+  } catch {
+    live.className = 'live err';
+    $('#live-text').textContent = 'board unreachable, is serve.mjs running?';
+  }
+}
+
+// --- Markdown (escaped first, then a small safe subset) ---
+function inline(s) {
+  return s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+}
+function markdown(src) {
+  const lines = esc(src).split(/\r?\n/);
+  const out = [];
+  let i = 0;
+  const first = lines.find((l) => l.trim());
+  if (first && /^(VERDICT: (PASS|CHANGES)|APPROVE|ESCALATE|CHECKS: (PASS|FAIL))\b/.test(first.trim())) {
+    const t = first.trim();
+    const tone = /PASS|APPROVE/.test(t) ? 'good' : /CHANGES/.test(t) ? 'warn' : 'bad';
+    out.push(`<div class="verdict ${tone}">${t}</div>`);
+    i = lines.indexOf(first) + 1;
+  }
+  let list = null;
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('```')) {
+      closeList();
+      const code = [];
+      while (++i < lines.length && !lines[i].startsWith('```')) code.push(lines[i]);
+      out.push(`<pre><code>${code.join('\n')}</code></pre>`);
+      continue;
+    }
+    if (/^\|.*\|\s*$/.test(line)) {
+      closeList();
+      const rows = [];
+      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+      i--;
+      const cells = (r) => r.trim().slice(1, -1).split('|').map((c) => inline(c.trim()));
+      const body = rows.filter((r) => !/^\|[\s:|-]+\|\s*$/.test(r));
+      out.push('<table>' + body.map((r, n) => `<tr>${cells(r).map((c) => n ? `<td>${c}</td>` : `<th>${c}</th>`).join('')}</tr>`).join('') + '</table>');
+      continue;
+    }
+    const h = line.match(/^(#{1,3})\s+(.*)/);
+    if (h) { closeList(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); continue; }
+    const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
+    if (li) {
+      const kind = /^\s*\d+\./.test(line) ? 'ol' : 'ul';
+      if (list !== kind) { closeList(); out.push(`<${kind}>`); list = kind; }
+      out.push(`<li>${inline(li[1].replace(/^\[ \]/, '☐').replace(/^\[x\]/i, '☑'))}</li>`);
+      continue;
+    }
+    closeList();
+    if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  closeList();
+  return out.join('\n');
+}
+
+// --- Drawer ---
+function groupOf(f) { const m = f.match(/^round-(\d+)\//); return m ? `Round ${m[1]}` : 'Job'; }
+
+async function refreshDrawer() {
+  const job = jobs.find((j) => j.id === openJob);
+  if (job) {
+    $('#d-title').textContent = job.title;
+    $('#d-sub').textContent = `${job.id} · ${job.branch ?? ''} · ${job.stage}`;
+  }
+  const res = await fetch(`api/files?job=${encodeURIComponent(openJob)}`, { cache: 'no-store' });
+  const { files = [] } = res.ok ? await res.json() : {};
+  const order = (f) => ['spec.md', 'build.md'].indexOf(f) + 1 || (f === 'decision.md' ? 999 : 500);
+  files.sort((a, b) => order(a) - order(b) || a.localeCompare(b, undefined, { numeric: true }));
+  const key = files.join('|');
+  if (key !== lastFiles) {
+    lastFiles = key;
+    let group = '';
+    $('#d-nav').innerHTML = files.map((f) => {
+      const g = groupOf(f);
+      const head = g !== group ? `<div class="group">${esc((group = g))}</div>` : '';
+      return `${head}<button data-file="${esc(f)}" aria-current="${f === openFile}">${esc(f.replace(/^round-\d+\//, ''))}</button>`;
+    }).join('') || '<div class="group">no files yet</div>';
+    if (!openFile && files.length) return showFile(files[files.length - 1]);
+  }
+  if (openFile) await showFile(openFile, true);
+}
+
+async function showFile(file, quiet = false) {
+  openFile = file;
+  document.querySelectorAll('#d-nav button').forEach((b) => b.setAttribute('aria-current', String(b.dataset.file === file)));
+  const res = await fetch(`jobs/${encodeURIComponent(openJob)}/${file.split('/').map(encodeURIComponent).join('/')}`, { cache: 'no-store' });
+  const html = res.ok ? markdown(await res.text()) : '<p>File not available.</p>';
+  if (!quiet || $('#d-body').dataset.src !== html) { $('#d-body').innerHTML = html; $('#d-body').dataset.src = html; }
+}
+
+function openDrawer(id) {
+  openJob = id; openFile = null; lastFiles = '';
+  $('#d-body').innerHTML = ''; $('#d-nav').innerHTML = '';
+  $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
+  refreshDrawer();
+  $('#d-close').focus();
+}
+function closeDrawer() {
+  openJob = null;
+  $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
+}
+
+$('#board').addEventListener('click', (e) => { const c = e.target.closest('.card'); if (c) openDrawer(c.dataset.id); });
+$('#d-nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showFile(b.dataset.file); });
+$('#d-close').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+node_modules/
+.worktrees/
+factory/board.json
+factory/jobs/*
+!factory/jobs/.gitkeep
+.claude/settings.local.json
+.playwright-mcp/
+.env
+.env.*
