@@ -424,7 +424,7 @@ describe('AC6 drawScene', () => {
     const s = SPRITES['place:castle'];
     assert.deepEqual(call.slice(1, 6), [ready, s.x, s.y, s.w, s.h]);
     const d = byKey(drawables, 'place:castle');
-    const [, , , , , dx, dy, dw, dh] = call;
+    const [dx, dy, dw, dh] = call.slice(6);
     assert.ok(dx >= d.x - 1e-9 && dy >= d.y - 1e-9 && dx + dw <= d.x + d.w + 1e-9 && dy + dh <= d.y + d.h + 1e-9);
   });
 

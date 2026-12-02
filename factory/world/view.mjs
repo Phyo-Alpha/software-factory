@@ -1,0 +1,637 @@
+// Canvas village for the dashboard's World view. Read-only: it draws the world model
+// (heroes, quests, review flags, outcomes) and opens the job drawer on a click.
+//
+// Importable in node: no top-level DOM access. Only `mountWorld` touches the DOM, and it
+// reaches it through the root element's document and window. Everything else is pure.
+// Board text (titles, ids) is only ever drawn with `fillText`, never parsed as HTML.
+
+import { ROLES, LOCATIONS, deriveWorld } from './model.mjs';
+import { SPRITES } from './sprites.mjs';
+
+/** How long a hero takes to walk to a new target when animations are on. */
+export const WALK_MS = 800;
+
+const SCENE_W = 480;
+const SCENE_H = 270;
+const FRAME_MS = 33; // ~30 fps cap
+const BLINK_MS = 500;
+const MERGED_SHOWN = 8;
+const ANIMATIONS_KEY = 'factory.animations';
+const EMPTY_TEXT = 'No quests. Run /factory run or /factory <feature>.';
+
+const PLACE_SIZE = Object.freeze({ w: 56, h: 40 });
+const HERO_SIZE = Object.freeze({ w: 12, h: 18 });
+const QUEST_SIZE = Object.freeze({ w: 12, h: 9 });
+const FLAG_SIZE = Object.freeze({ w: 8, h: 12 });
+// Heroes gather in front of a place, quests are pinned above it.
+const HERO_GRID = Object.freeze({ cols: 5, slots: 15, dx: 14, dy: 20, baseDy: 8 });
+const QUEST_GRID = Object.freeze({ cols: 4, slots: 12, dx: 15, dy: 11, baseDy: -16 });
+const JITTER = 3; // logical units of seeded wobble inside a cluster
+
+const REVIEW_KEYS = ['security', 'ux', 'ui', 'code'];
+const HOME_OF = new Map(ROLES.map((r) => [r.role, r.home]));
+const MARK_SPRITES = Object.freeze({ flag: 'prop:flag', alert: 'prop:alert', seal: 'prop:wax-seal', zzz: 'prop:zzz', torn: null });
+
+const DEFAULT_PALETTE = Object.freeze({ bg: '#0d0f12', panel: '#14171c', text: '#e6e8eb' });
+const FLAG_COLOURS = Object.freeze({ pending: '#8b939e', PASS: '#3fb950', CHANGES: '#f85149' });
+const RED = '#f85149';
+const PARCHMENT = '#d9c48f';
+const FONT = 'system-ui, sans-serif';
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isValidDate = (value) => Object.prototype.toString.call(value) === '[object Date]' && !Number.isNaN(value.getTime());
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const locationOf = (id) => (Object.hasOwn(LOCATIONS, id) ? LOCATIONS[id] : LOCATIONS.square);
+
+// ---------- layout ----------
+
+/** FNV-1a, so each drawable gets its own stable jitter for a seed. */
+function hashString(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return hash >>> 0;
+}
+
+/** mulberry32: a tiny deterministic PRNG. */
+function mulberry32(seed) {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function jitterOf(seed, key) {
+  const next = mulberry32(hashString(key) ^ seed);
+  return [(next() - 0.5) * JITTER, (next() - 0.5) * JITTER];
+}
+
+/** Top-left of a `size` rect centred on (cx, cy), kept inside the scene. */
+function rectAt(cx, cy, size) {
+  return {
+    x: clamp(Math.round(cx - size.w / 2), 0, SCENE_W - size.w),
+    y: clamp(Math.round(cy - size.h / 2), 0, SCENE_H - size.h),
+    w: size.w,
+    h: size.h,
+  };
+}
+
+const drawable = (kind, key, rect, label, { questId = null, role = null } = {}) => Object.freeze({
+  kind, key, x: rect.x, y: rect.y, w: rect.w, h: rect.h, label, questId, role,
+});
+
+/** Offset of slot `index` in a centred grid of `count` items. */
+function gridOffset(index, count, { cols, dx, dy }) {
+  const rows = Math.ceil(count / cols);
+  const row = Math.floor(index / cols);
+  const inRow = Math.min(cols, count - row * cols);
+  return [((index % cols) - (inRow - 1) / 2) * dx, (row - (rows - 1) / 2) * dy];
+}
+
+/** Cluster centres for items that share a location, in item order. */
+function clusterCentres(items, locationIdOf, grid) {
+  const counts = new Map();
+  items.forEach((item) => counts.set(locationIdOf(item), (counts.get(locationIdOf(item)) ?? 0) + 1));
+  const seen = new Map();
+  return items.map((item) => {
+    const id = locationIdOf(item);
+    const index = seen.get(id) ?? 0;
+    seen.set(id, index + 1);
+    const [ox, oy] = gridOffset(index % grid.slots, Math.min(counts.get(id), grid.slots), grid);
+    const loc = locationOf(id);
+    return { cx: loc.x + ox, cy: loc.y + grid.baseDy + oy };
+  });
+}
+
+/** Every quest except merged ones older than the last MERGED_SHOWN (board order). */
+function visibleQuests(quests) {
+  const merged = quests.filter((q) => q.stage === 'merged');
+  const keep = new Set(merged.slice(-MERGED_SHOWN).map((q) => q.id));
+  return quests.filter((q) => q.stage !== 'merged' || keep.has(q.id));
+}
+
+function questDrawables(quests, seed) {
+  const centres = clusterCentres(quests, (q) => q.location, QUEST_GRID);
+  return quests.map((q, i) => {
+    const key = `quest:${q.id}`;
+    const [jx, jy] = jitterOf(seed, key);
+    return drawable('quest', key, rectAt(centres[i].cx + jx, centres[i].cy + jy, QUEST_SIZE), q.id, { questId: q.id });
+  });
+}
+
+function heroDrawables(heroes, seed) {
+  const centres = clusterCentres(heroes, (h) => h.location, HERO_GRID);
+  return heroes.map((h, i) => {
+    const key = `hero:${h.role}`;
+    const [jx, jy] = jitterOf(seed, key);
+    const rect = rectAt(centres[i].cx + jx, centres[i].cy + jy, HERO_SIZE);
+    return drawable('hero', key, rect, `${h.name} the ${h.cls}`, { questId: h.questId ?? null, role: h.role });
+  });
+}
+
+function roundBanners(quests, questRects) {
+  return quests.filter((q) => q.stage === 'build').map((q) => {
+    const r = questRects.get(q.id);
+    return drawable('text', `round:${q.id}`, rectAt(r.x + r.w / 2, r.y - 4, { w: 24, h: 6 }), `round ${q.round}`, { questId: q.id });
+  });
+}
+
+/** The 4 review flags for the quest the reviewers hold, at each reviewer's home. */
+function reviewFlags(heroes, quests) {
+  const questId = heroes.find((h) => h.role === 'reviewer-security')?.questId ?? null;
+  const quest = quests.find((q) => q.id === questId);
+  if (!quest || quest.stage !== 'review') return [];
+  return REVIEW_KEYS.map((key) => {
+    const home = locationOf(HOME_OF.get(`reviewer-${key}`));
+    const value = isObject(quest.flags) && typeof quest.flags[key] === 'string' ? quest.flags[key] : 'pending';
+    return drawable('mark', `flag:${key}`, rectAt(home.x + 16, home.y - 4, FLAG_SIZE), value, { questId: quest.id });
+  });
+}
+
+function outcomeMarks(quests, questRects) {
+  const marks = [];
+  for (const q of quests) {
+    const r = questRects.get(q.id);
+    const at = (dx, dy, size) => rectAt(r.x + r.w / 2 + dx, r.y + r.h / 2 + dy, size);
+    if (q.stage === 'needs-human') marks.push(drawable('mark', `alert:${q.id}`, at(9, -6, { w: 6, h: 10 }), '!', { questId: q.id }));
+    if (q.stage === 'merged') marks.push(drawable('mark', `seal:${q.id}`, at(5, 4, { w: 6, h: 6 }), 'seal', { questId: q.id }));
+    if (q.stage === 'rejected') marks.push(drawable('mark', `torn:${q.id}`, at(0, 0, { w: 8, h: 8 }), 'torn', { questId: q.id }));
+  }
+  return marks;
+}
+
+function sleepMarks(heroes, heroRects) {
+  return heroes.filter((h) => h.state === 'sleeping').flatMap((h) => {
+    const r = heroRects.get(h.role);
+    return [
+      drawable('mark', `zzz:${h.role}`, rectAt(r.x + r.w + 4, r.y - 2, { w: 10, h: 7 }), 'zzz', { role: h.role }),
+      drawable('text', `idle:${h.role}`, rectAt(r.x + r.w / 2, r.y - 9, { w: 20, h: 6 }), `idle ${h.idleMinutes}m`, { role: h.role }),
+    ];
+  });
+}
+
+/**
+ * Lays out a world from `deriveWorld` in a 480x270 logical scene, back to front.
+ * `seed` adds small deterministic jitter inside a cluster; `now` is accepted for callers
+ * but unused, because the model has already applied the clock.
+ * @param {object} world
+ * @param {{ now?: Date, seed?: number|null }} [options]
+ * @returns {ReadonlyArray<{ kind: string, key: string, x: number, y: number, w: number, h: number,
+ *   label: string, questId: string|null, role: string|null }>} frozen
+ */
+export function layout(world, { seed } = {}) {
+  const sceneSeed = Number.isSafeInteger(seed) ? seed : 0;
+  const heroes = (Array.isArray(world?.heroes) ? world.heroes : []).filter((h) => isObject(h) && typeof h.role === 'string');
+  const allQuests = (Array.isArray(world?.quests) ? world.quests : []).filter((q) => isObject(q) && typeof q.id === 'string');
+  const quests = visibleQuests(allQuests);
+
+  const places = Object.entries(LOCATIONS).map(([id, loc]) => drawable('place', `place:${id}`, rectAt(loc.x, loc.y, PLACE_SIZE), loc.label));
+  const questDs = questDrawables(quests, sceneSeed);
+  const heroDs = heroDrawables(heroes, sceneSeed);
+  const questRects = new Map(questDs.map((d) => [d.questId, d]));
+  const heroRects = new Map(heroDs.map((d) => [d.role, d]));
+  const empty = allQuests.length === 0
+    ? [drawable('text', 'empty', rectAt(LOCATIONS.square.x, LOCATIONS.square.y, { w: 240, h: 10 }), EMPTY_TEXT)]
+    : [];
+
+  return Object.freeze([
+    ...places,
+    ...questDs,
+    ...roundBanners(quests, questRects),
+    ...reviewFlags(heroes, allQuests),
+    ...outcomeMarks(quests, questRects),
+    ...heroDs,
+    ...sleepMarks(heroes, heroRects),
+    ...empty,
+  ]);
+}
+
+// ---------- hit testing ----------
+
+const HITTABLE = new Set(['hero', 'quest']);
+
+/**
+ * The topmost hero or quest whose rect contains (x, y), edges inclusive. Never throws.
+ * @returns {object|null}
+ */
+export function hitTest(drawables, x, y) {
+  try {
+    if (!Array.isArray(drawables) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    for (let i = drawables.length - 1; i >= 0; i -= 1) {
+      const d = drawables[i];
+      if (!isObject(d) || !HITTABLE.has(d.kind)) continue;
+      if (x >= d.x && x <= d.x + d.w && y >= d.y && y <= d.y + d.h) return d;
+    }
+  } catch {
+    // fall through: a bad drawable never escapes into a click handler
+  }
+  return null;
+}
+
+// ---------- URL params and preferences ----------
+
+/**
+ * Reads `?seed=<int>` and `?at=<date>` for pixel-stable screenshots. Invalid values are null.
+ * @param {string} search location.search
+ * @returns {{ seed: number|null, now: Date|null }}
+ */
+export function sceneParams(search) {
+  try {
+    const params = new URLSearchParams(typeof search === 'string' ? search : '');
+    const rawSeed = params.get('seed') ?? '';
+    const seedValue = /^-?\d+$/.test(rawSeed) ? Number(rawSeed) : NaN;
+    const rawAt = params.get('at') ?? '';
+    const at = rawAt === '' ? null : new Date(rawAt);
+    return { seed: Number.isSafeInteger(seedValue) ? seedValue : null, now: isValidDate(at) ? at : null };
+  } catch {
+    return { seed: null, now: null };
+  }
+}
+
+/** `'on'` / `'off'` win; anything else follows the reduced-motion preference. */
+export function initialAnimations(stored, prefersReducedMotion) {
+  if (stored === 'on') return true;
+  if (stored === 'off') return false;
+  return !prefersReducedMotion;
+}
+
+// ---------- drawing ----------
+
+const isReady = (image) => isObject(image) && image.complete === true && image.naturalWidth > 0;
+
+/** Draws the sprite scaled to fit the rect (bottom-centred). False when it needs a placeholder. */
+function drawSprite(ctx, images, spriteKey, x, y, w, h) {
+  const sprite = spriteKey === null ? undefined : SPRITES[spriteKey];
+  const image = typeof images?.get === 'function' ? images.get(spriteKey) : undefined;
+  if (!sprite || sprite.file === null || !isReady(image)) return false;
+  const scale = Math.min(w / sprite.w, h / sprite.h);
+  const dw = sprite.w * scale;
+  const dh = sprite.h * scale;
+  ctx.drawImage(image, sprite.x, sprite.y, sprite.w, sprite.h, x + (w - dw) / 2, y + h - dh, dw, dh);
+  return true;
+}
+
+function label(ctx, text, x, y, { size = 5, colour, maxWidth, baseline = 'top' }) {
+  ctx.font = `${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = baseline;
+  ctx.fillStyle = colour;
+  ctx.fillText(text, x, y, maxWidth);
+}
+
+function placeholder(ctx, x, y, w, h, palette) {
+  ctx.fillStyle = palette.panel;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = palette.text;
+  ctx.lineWidth = 0.5;
+  ctx.strokeRect(x, y, w, h);
+}
+
+function drawPlace(ctx, d, images, palette) {
+  if (drawSprite(ctx, images, d.key, d.x, d.y, d.w, d.h)) return;
+  placeholder(ctx, d.x, d.y, d.w, d.h, palette);
+  label(ctx, d.label, d.x + d.w / 2, d.y + d.h / 2, { size: 6, colour: palette.text, maxWidth: d.w - 2, baseline: 'middle' });
+}
+
+function drawHero(ctx, d, images, palette, x, y) {
+  if (!drawSprite(ctx, images, d.key, x, y, d.w, d.h)) placeholder(ctx, x, y, d.w, d.h, palette);
+  label(ctx, d.label, x + d.w / 2, y + d.h + 1, { size: 4, colour: palette.text, maxWidth: 44 });
+}
+
+function drawQuest(ctx, d, palette) {
+  ctx.fillStyle = PARCHMENT;
+  ctx.fillRect(d.x, d.y, d.w, d.h);
+  ctx.strokeStyle = palette.bg;
+  ctx.lineWidth = 0.5;
+  ctx.strokeRect(d.x, d.y, d.w, d.h);
+  label(ctx, d.label, d.x + d.w / 2, d.y + d.h + 0.5, { size: 3.5, colour: palette.text, maxWidth: 14 });
+}
+
+function drawTorn(ctx, x, y, w, h) {
+  ctx.strokeStyle = RED;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.moveTo(x + w, y);
+  ctx.lineTo(x, y + h);
+  ctx.stroke();
+}
+
+function drawMark(ctx, d, images, palette, x, y, blinkOn) {
+  const prefix = d.key.slice(0, d.key.indexOf(':'));
+  if (prefix === 'alert' && !blinkOn) return;
+  const spriteKey = MARK_SPRITES[prefix] ?? null;
+  if (prefix === 'torn') drawTorn(ctx, x, y, d.w, d.h);
+  else if (!drawSprite(ctx, images, spriteKey, x, y, d.w, d.h)) placeholder(ctx, x, y, d.w, d.h, palette);
+  const colour = prefix === 'flag' ? (FLAG_COLOURS[d.label] ?? FLAG_COLOURS.pending)
+    : prefix === 'alert' || prefix === 'torn' ? RED : palette.text;
+  label(ctx, d.label, x + d.w / 2, y + d.h + 0.5, { size: prefix === 'alert' ? 6 : 4, colour, maxWidth: 30 });
+}
+
+function drawText(ctx, d, palette, x, y) {
+  const size = d.key === 'empty' ? 7 : 4;
+  label(ctx, d.label, x + d.w / 2, y + d.h / 2, { size, colour: palette.text, maxWidth: d.w, baseline: 'middle' });
+}
+
+/** Walk offset for heroes (and their zzz / idle tags) from the live positions map. */
+function offsetOf(d, positions) {
+  if (d.role === null || typeof positions?.get !== 'function') return [0, 0];
+  const pos = positions.get(`hero:${d.role}`);
+  return pos ? [pos.x - pos.toX, pos.y - pos.toY] : [0, 0];
+}
+
+function drawOne(ctx, d, images, opts) {
+  const [ox, oy] = offsetOf(d, opts.positions);
+  const x = d.x + ox;
+  const y = d.y + oy;
+  if (d.kind === 'place') drawPlace(ctx, d, images, opts.palette);
+  else if (d.kind === 'quest') drawQuest(ctx, d, opts.palette);
+  else if (d.kind === 'hero') drawHero(ctx, d, images, opts.palette, x, y);
+  else if (d.kind === 'mark') drawMark(ctx, d, images, opts.palette, x, y, opts.blinkOn);
+  else if (d.kind === 'text') drawText(ctx, d, opts.palette, x, y);
+}
+
+/**
+ * Draws one frame. `images` maps sprite keys to image-like `{ complete, naturalWidth }`;
+ * missing or unready art becomes a labelled placeholder. Never throws.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {ReadonlyArray<object>} drawables from `layout`
+ * @param {Map<string, object>} images
+ * @param {{ time?: number, animate?: boolean, positions?: Map, palette?: object }} [options]
+ */
+export function drawScene(ctx, drawables, images, { time = 0, animate = false, positions = null, palette = DEFAULT_PALETTE } = {}) {
+  if (!isObject(ctx) && typeof ctx !== 'function') return;
+  const opts = { positions, palette: { ...DEFAULT_PALETTE, ...palette }, blinkOn: !animate || Math.floor(time / BLINK_MS) % 2 === 0 };
+  try {
+    ctx.fillStyle = opts.palette.bg;
+    ctx.fillRect(0, 0, SCENE_W, SCENE_H);
+  } catch {
+    // a broken context still gets a chance to draw the rest
+  }
+  for (const d of Array.isArray(drawables) ? drawables : []) {
+    if (!isObject(d) || typeof d.key !== 'string' || typeof d.label !== 'string') continue;
+    try {
+      drawOne(ctx, d, images, opts);
+    } catch {
+      // one bad drawable or image never stops the frame
+    }
+  }
+}
+
+// ---------- mounting ----------
+
+function readStorage(win, key) {
+  try {
+    return win.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(win, key, value) {
+  try {
+    win.localStorage?.setItem(key, value);
+  } catch {
+    // private mode or blocked storage: the choice just is not remembered
+  }
+}
+
+function prefersReducedMotion(win) {
+  try {
+    return Boolean(win.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
+}
+
+function readPalette(win, doc) {
+  try {
+    const style = win.getComputedStyle(doc.documentElement);
+    const read = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+    return { bg: read('--bg', DEFAULT_PALETTE.bg), panel: read('--panel', DEFAULT_PALETTE.panel), text: read('--text', DEFAULT_PALETTE.text) };
+  } catch {
+    return DEFAULT_PALETTE;
+  }
+}
+
+/** One image per art file, shared by the sprite keys that use it. URLs come from the manifest only. */
+function loadImages(win, onLoad) {
+  const images = new Map();
+  if (typeof win.Image !== 'function') return images;
+  const byFile = new Map();
+  for (const [key, sprite] of Object.entries(SPRITES)) {
+    if (sprite.file === null) continue;
+    if (!byFile.has(sprite.file)) {
+      const image = new win.Image();
+      image.decoding = 'async';
+      image.onload = onLoad;
+      image.src = new URL(`./art/${sprite.file}`, import.meta.url).href;
+      byFile.set(sprite.file, image);
+    }
+    images.set(key, byFile.get(sprite.file));
+  }
+  return images;
+}
+
+const NOOP_WORLD = Object.freeze({ update() {}, unreachable() {}, destroy() {} });
+
+const layoutKeyOf = (drawables) => drawables.map((d) => `${d.key}@${d.x},${d.y}:${d.label}`).join('|');
+
+/** The body of `mountWorld`; may throw on a broken DOM, which the wrapper absorbs. */
+function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView;
+  const fixedNow = isValidDate(now) ? now : null;
+  const clock = () => fixedNow ?? new Date();
+  const sceneSeed = Number.isSafeInteger(seed) ? seed : Math.floor(Math.random() * 0x7fffffff);
+  const timeNow = () => win.performance?.now() ?? Date.now();
+
+  const canvas = doc.createElement('canvas');
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', 'Village map of factory agents and quests. Use Board view for a text list.');
+  root.append(canvas);
+  const ctx = canvas.getContext('2d');
+  const toggle = root.querySelector('#world-animations');
+  const palette = readPalette(win, doc);
+
+  let destroyed = false;
+  let animate = toggle ? initialAnimations(readStorage(win, ANIMATIONS_KEY), prefersReducedMotion(win)) : false;
+  let drawables = Object.freeze([]);
+  let layoutKey = '';
+  let frameId = null;
+  let lastFrame = -Infinity;
+  let scale = 0;
+  // Per hero: the drawn position (x, y) walking from (fromX, fromY) to the layout target (toX, toY).
+  const walks = new Map();
+  const images = loadImages(win, () => redrawIfStill());
+
+  function draw(time) {
+    if (destroyed || !ctx) return;
+    drawScene(ctx, drawables, images, { time, animate, positions: walks, palette });
+  }
+
+  function redrawIfStill() {
+    if (!animate) draw(0);
+  }
+
+  function retarget(time) {
+    for (const d of drawables) {
+      if (d.kind !== 'hero') continue;
+      const walk = walks.get(d.key);
+      if (!walk) {
+        walks.set(d.key, { x: d.x, y: d.y, fromX: d.x, fromY: d.y, toX: d.x, toY: d.y, start: time });
+      } else if (walk.toX !== d.x || walk.toY !== d.y) {
+        Object.assign(walk, { fromX: walk.x, fromY: walk.y, toX: d.x, toY: d.y, start: time });
+        if (!animate) Object.assign(walk, { x: d.x, y: d.y });
+      }
+    }
+  }
+
+  function stepWalks(time) {
+    for (const walk of walks.values()) {
+      const progress = clamp((time - walk.start) / WALK_MS, 0, 1);
+      walk.x = walk.fromX + (walk.toX - walk.fromX) * progress;
+      walk.y = walk.fromY + (walk.toY - walk.fromY) * progress;
+    }
+  }
+
+  function snapWalks() {
+    for (const walk of walks.values()) Object.assign(walk, { x: walk.toX, y: walk.toY });
+  }
+
+  function frame(time) {
+    frameId = null;
+    if (destroyed || !animate || doc.hidden) return;
+    frameId = win.requestAnimationFrame(frame);
+    if (time - lastFrame < FRAME_MS) return;
+    lastFrame = time;
+    stepWalks(time);
+    draw(time);
+  }
+
+  function startLoop() {
+    if (frameId === null && animate && !doc.hidden && !destroyed && typeof win.requestAnimationFrame === 'function') {
+      frameId = win.requestAnimationFrame(frame);
+    }
+  }
+
+  function stopLoop() {
+    if (frameId !== null) win.cancelAnimationFrame?.(frameId);
+    frameId = null;
+  }
+
+  function resize() {
+    try {
+      const k = Math.max(1, Math.floor((root.clientWidth || SCENE_W) / SCENE_W));
+      if (k !== scale) {
+        scale = k;
+        canvas.width = SCENE_W * k;
+        canvas.height = SCENE_H * k;
+        canvas.style.width = `${SCENE_W * k}px`;
+        canvas.style.height = `${SCENE_H * k}px`;
+        if (ctx) {
+          ctx.setTransform(k, 0, 0, k, 0, 0);
+          ctx.imageSmoothingEnabled = false;
+        }
+      }
+      redrawIfStill();
+    } catch {
+      // keep the previous size
+    }
+  }
+
+  function onClick(event) {
+    try {
+      const rect = canvas.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) return;
+      const x = ((event.clientX - rect.left) * SCENE_W) / rect.width;
+      const y = ((event.clientY - rect.top) * SCENE_H) / rect.height;
+      const hit = hitTest(drawables, x, y);
+      if (hit && hit.questId !== null && typeof onOpenJob === 'function') onOpenJob(hit.questId);
+    } catch {
+      // a failed click does nothing
+    }
+  }
+
+  function onToggle() {
+    animate = Boolean(toggle.checked);
+    writeStorage(win, ANIMATIONS_KEY, animate ? 'on' : 'off');
+    if (animate) {
+      startLoop();
+    } else {
+      stopLoop();
+      snapWalks();
+      draw(0);
+    }
+  }
+
+  function onVisibility() {
+    if (doc.hidden) stopLoop();
+    else startLoop();
+  }
+
+  const observer = typeof win.ResizeObserver === 'function' ? new win.ResizeObserver(resize) : null;
+  observer?.observe(root);
+  win.addEventListener('resize', resize);
+  doc.addEventListener('visibilitychange', onVisibility);
+  canvas.addEventListener('click', onClick);
+  if (toggle) {
+    toggle.checked = animate;
+    toggle.addEventListener('change', onToggle);
+  }
+  resize();
+  startLoop();
+
+  return {
+    update(board) {
+      try {
+        if (destroyed) return;
+        const at = clock();
+        const next = layout(deriveWorld(board, { now: at }), { now: at, seed: sceneSeed });
+        const key = layoutKeyOf(next);
+        if (key === layoutKey) return;
+        layoutKey = key;
+        drawables = next;
+        retarget(timeNow());
+        redrawIfStill();
+      } catch {
+        // keep the last good scene; the board view and poll() carry on
+      }
+    },
+    unreachable() {
+      // The last good scene stays on screen; the header's live text reports the error.
+    },
+    destroy() {
+      if (destroyed) return;
+      stopLoop();
+      destroyed = true;
+      observer?.disconnect();
+      win.removeEventListener('resize', resize);
+      doc.removeEventListener('visibilitychange', onVisibility);
+      canvas.removeEventListener('click', onClick);
+      toggle?.removeEventListener('change', onToggle);
+      for (const image of new Set(images.values())) image.onload = null;
+      canvas.remove();
+    },
+  };
+}
+
+/**
+ * Mounts the village canvas into `root` (the `#world` section). Never throws: if the canvas
+ * cannot be set up, it returns a world that does nothing, so Board view keeps working.
+ * @param {HTMLElement} root contains `#world-bar` with the `#world-animations` checkbox
+ * @param {{ onOpenJob?: (id: string) => void, onOpenEpic?: Function, seed?: number|null, now?: Date|null }} [options]
+ *   `seed: null` picks a random seed; `now` pins the clock for every derive and layout.
+ *   `onOpenEpic` is accepted for the epics camp and unused for now.
+ * @returns {{ update(board: object): void, unreachable(): void, destroy(): void }}
+ */
+export function mountWorld(root, options = {}) {
+  try {
+    return mountWorldUnsafe(root, options);
+  } catch {
+    return NOOP_WORLD;
+  }
+}
