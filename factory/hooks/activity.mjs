@@ -12,7 +12,14 @@
 // `target` is short and privacy-safe: a repo-relative path for file tools and
 // Glob/Grep, the first word of a Bash command, or a WebFetch hostname. Contents,
 // edit strings, full commands, URL paths and queries, patterns, prompts, search
-// queries, tool output and transcripts are never logged.
+// queries and tool output are never logged.
+//
+// On SubagentStop from a factory agent (not the main session), after the stop
+// line it reads the subagent transcript (agent_transcript_path: absolute, .jsonl,
+// regular file, at most 50 MiB) only to count tokens, and appends one `cost` line
+// per model: ts, event, agent_type, agent_id, model, usd and token totals, priced
+// from the "prices" in <CLAUDE_PROJECT_DIR>/factory/config.json (USD per million
+// tokens). The transcript's text and its path are never logged.
 //
 // The log rotates to activity.jsonl.1 at 1 MiB. The hook never writes to stdout
 // or stderr, never creates factory/, never reads the log and always exits 0.
@@ -23,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 export const MAX_BYTES = 1048576;
 export const MAX_FIELD_CHARS = 120;
+export const MAX_TRANSCRIPT_BYTES = 52428800;
 export const FACTORY_AGENTS = Object.freeze([
   'intake',
   'researcher',
@@ -42,6 +50,10 @@ const OK_BY_EVENT = { PostToolUse: true, PostToolUseFailure: false };
 const FILE_TOOLS = { Read: 'file_path', Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
 const DIR_TOOLS = new Set(['Glob', 'Grep']);
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
+// Model ids are logged verbatim, so only short ids from this alphabet are accepted.
+const SAFE_MODEL = /^[A-Za-z0-9._:@-]{1,120}$/;
+const PRICE_FIELDS = ['input', 'cacheWrite1h', 'cacheRead', 'output'];
+const TOKENS_PER_PRICE_UNIT = 1e6;
 
 const isWindows = process.platform === 'win32';
 // Git Bash / MSYS style "/c/Users/..." -> "c:/Users/..." on Windows.
@@ -160,6 +172,149 @@ export function appendLine(root, line, fsApi = fs) {
   fsApi.appendFileSync(file, data);
 }
 
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** A finite, non-negative token count as an integer; anything else is 0. */
+const tokenCount = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+
+/** Tokens of one usage object. Only 1-hour cache writes count when the split is present. */
+function usageTokens(usage) {
+  const cacheWrite = isPlainObject(usage.cache_creation)
+    ? tokenCount(usage.cache_creation.ephemeral_1h_input_tokens)
+    : tokenCount(usage.cache_creation_input_tokens);
+  return {
+    input: tokenCount(usage.input_tokens),
+    cacheWrite,
+    cacheRead: tokenCount(usage.cache_read_input_tokens),
+    output: tokenCount(usage.output_tokens),
+  };
+}
+
+/** One transcript line as { model, id, tokens }, or null when it is not a usable assistant line. */
+function parseAssistantLine(text) {
+  if (text.trim() === '') return null;
+  let row;
+  try {
+    row = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(row) || row.type !== 'assistant' || !isPlainObject(row.message)) return null;
+  const { model, id, usage } = row.message;
+  if (typeof model !== 'string' || !SAFE_MODEL.test(model) || !isPlainObject(usage)) return null;
+  return { model, id: typeof id === 'string' ? id : null, tokens: usageTokens(usage) };
+}
+
+const isPrice = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** The valid price entry for a model (exact key or "key-" prefix, longest key wins), else null. */
+function priceFor(model, prices) {
+  if (!isPlainObject(prices)) return null;
+  let best = null;
+  for (const key of Object.keys(prices)) {
+    const matches = model === key || model.startsWith(`${key}-`);
+    if (matches && (best === null || key.length > best.length)) best = key;
+  }
+  const entry = best === null ? null : prices[best];
+  return isPlainObject(entry) && PRICE_FIELDS.every((k) => isPrice(entry[k])) ? entry : null;
+}
+
+function usdFor(tokens, price) {
+  if (price === null) return null;
+  const usd = (tokens.input * price.input + tokens.cacheWrite * price.cacheWrite1h
+    + tokens.cacheRead * price.cacheRead + tokens.output * price.output) / TOKENS_PER_PRICE_UNIT;
+  return Math.round(usd * 1e4) / 1e4;
+}
+
+const addTokens = (a, b) => ({
+  input: a.input + b.input,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+  cacheRead: a.cacheRead + b.cacheRead,
+  output: a.output + b.output,
+});
+
+const hasTokens = (t) => t.input > 0 || t.cacheWrite > 0 || t.cacheRead > 0 || t.output > 0;
+
+/**
+ * Price a subagent transcript per model. Pure: no I/O.
+ * Assistant lines are deduped by message.id (the first line wins); lines without a
+ * string id each count. Unsafe model ids and all-zero models give no line.
+ * @param {unknown} transcriptText  JSONL transcript text
+ * @param {unknown} prices  { [modelKey]: { input, cacheWrite1h, cacheRead, output } } in USD per 1M tokens
+ * @param {{agent_type: string, agent_id?: unknown, now?: Date}} meta
+ * @returns {Array<{ts: string, event: 'cost', agent_type: string, agent_id: string|null, model: string,
+ *   usd: number|null, tokens: {input: number, cacheWrite: number, cacheRead: number, output: number}}>}
+ */
+export function costLines(transcriptText, prices, meta) {
+  if (typeof transcriptText !== 'string') return [];
+  const { agent_type: agentType, agent_id: agentId, now = new Date() } = meta ?? {};
+  const seenIds = new Set();
+  const totals = new Map(); // model -> tokens, in first-seen order
+  for (const text of transcriptText.split('\n')) {
+    const parsed = parseAssistantLine(text);
+    if (!parsed) continue;
+    if (parsed.id !== null) {
+      if (seenIds.has(parsed.id)) continue;
+      seenIds.add(parsed.id);
+    }
+    const prev = totals.get(parsed.model);
+    totals.set(parsed.model, prev ? addTokens(prev, parsed.tokens) : parsed.tokens);
+  }
+  const ts = now.toISOString();
+  return [...totals]
+    .filter(([, tokens]) => hasTokens(tokens))
+    .map(([model, tokens]) => ({
+      ts,
+      event: 'cost',
+      agent_type: agentType,
+      agent_id: clean(agentId),
+      model,
+      usd: usdFor(tokens, priceFor(model, prices)),
+      tokens,
+    }));
+}
+
+/**
+ * Read a subagent transcript once. Accepts only an absolute .jsonl path to a
+ * regular file (lstat, so symlinks are refused) of at most MAX_TRANSCRIPT_BYTES.
+ * @returns {string|null} null when the path is unsafe or unreadable
+ */
+export function readTranscript(rawPath, fsApi = fs) {
+  if (typeof rawPath !== 'string' || rawPath === '') return null;
+  const file = toNative(rawPath);
+  if (!path.isAbsolute(file) || !file.endsWith('.jsonl')) return null;
+  try {
+    const st = fsApi.lstatSync(file);
+    if (!st.isFile() || st.size > MAX_TRANSCRIPT_BYTES) return null;
+    return fsApi.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** The object "prices" of <root>/factory/config.json, or {} on any failure. */
+export function loadPrices(root, fsApi = fs) {
+  try {
+    const file = path.join(toNative(root), 'factory', 'config.json');
+    const config = JSON.parse(fsApi.readFileSync(file, 'utf8'));
+    return isPlainObject(config) && isPlainObject(config.prices) ? config.prices : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Append one cost line per model for a factory SubagentStop. Never throws. */
+function logCosts(input, root, stopLine, now) {
+  try {
+    const text = readTranscript(input.agent_transcript_path);
+    if (text === null) return;
+    const meta = { agent_type: stopLine.agent_type, agent_id: input.agent_id, now };
+    for (const line of costLines(text, loadPrices(root), meta)) appendLine(root, line);
+  } catch {
+    // Pricing is best effort: the stop line is already written.
+  }
+}
+
 async function main() {
   try {
     let raw = '';
@@ -172,8 +327,12 @@ async function main() {
     } catch {
       return;
     }
-    const line = toLine(input, root, new Date());
-    if (line) appendLine(root, line);
+    const now = new Date();
+    const line = toLine(input, root, now);
+    if (!line) return;
+    // The stop line goes first so a pricing failure can never lose it.
+    appendLine(root, line);
+    if (line.event === 'SubagentStop' && line.agent_type !== 'main') logCosts(input, root, line, now);
   } catch {
     // Logging must never interfere with Claude: swallow everything.
   }

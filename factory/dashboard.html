@@ -113,10 +113,21 @@
   .verdict.good { background: rgb(63 185 80 / .15); color: var(--pass); }
   .verdict.warn { background: rgb(210 153 34 / .15); color: var(--changes); }
   .verdict.bad { background: rgb(248 81 73 / .15); color: var(--fail); }
+  .view-toggle { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .view-toggle button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; padding: 4px 12px; cursor: pointer; }
+  .view-toggle button:hover { color: var(--text); }
+  .view-toggle button[aria-pressed="true"] { background: var(--card); color: var(--text); }
+  .view-toggle button:focus-visible { outline: 2px solid var(--active); outline-offset: -2px; }
+  #world { padding: 16px 24px; }
+  #world-bar { display: flex; gap: 16px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+  #world canvas { display: block; max-width: 100%; height: auto; aspect-ratio: 480 / 270; image-rendering: pixelated;
+                  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  body[data-view="world"] :is(#board, #epics) { display: none !important; }
+  body[data-view="board"] #world { display: none; }
   @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 </style>
 </head>
-<body>
+<body data-view="world">
 <header>
   <h1>Software Factory<small>Claude Code · ECC-powered agents</small></h1>
   <div class="stats" aria-live="polite">
@@ -124,8 +135,15 @@
     <div class="stat alert"><b id="s-human">0</b>need you</div>
     <div class="stat"><b id="s-merged">0</b>merged</div>
   </div>
+  <div class="view-toggle" role="group" aria-label="View">
+    <button type="button" data-choose-view="world" aria-pressed="true">World</button><button type="button" data-choose-view="board" aria-pressed="false">Board</button>
+  </div>
   <div class="live" id="live"><span class="dot"></span><span id="live-text">connecting…</span></div>
 </header>
+
+<section id="world" aria-label="World">
+  <div id="world-bar"><label><input type="checkbox" id="world-animations"> Animations</label></div>
+</section>
 
 <section id="epics" aria-label="Epics" hidden></section>
 
@@ -142,6 +160,7 @@
 
 <script type="module">
 import { esc, epicsStripHtml } from './dashboard-epics.mjs';
+import { mountWorld, sceneParams } from './world/view.mjs';
 
 // Columns; a column can hold several stages (Done = merged + rejected).
 const STAGES = [
@@ -227,19 +246,23 @@ async function poll() {
   const live = $('#live');
   try {
     const res = await fetch('board.json', { cache: 'no-store' });
-    if (res.status === 404) { jobs = []; epics = []; live.className = 'live ok'; $('#live-text').textContent = 'live · no board yet'; }
-    else {
+    if (res.status === 404) {
+      jobs = []; epics = []; live.className = 'live ok'; $('#live-text').textContent = 'live · no board yet';
+      world.update({ jobs: [] });
+    } else {
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
       jobs = (data.jobs ?? []).slice().sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
       epics = Array.isArray(data.epics) ? data.epics : [];
       live.className = 'live ok';
       $('#live-text').textContent = `live · ${new Date().toLocaleTimeString()}`;
+      world.update(data); // board order: the world model needs it unsorted
     }
     render();
     if (openJob) await refreshDrawer();
     if (openEpic) await refreshEpicDrawer();
   } catch {
+    world.unreachable();
     live.className = 'live err';
     $('#live-text').textContent = 'board unreachable, is serve.mjs running?';
   }
@@ -389,6 +412,23 @@ $('#epics').addEventListener('click', (e) => { const b = e.target.closest('[data
 $('#d-nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showFile(b.dataset.file); });
 $('#d-close').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+// --- World / Board toggle (render() keeps running in both views, so switching is instant) ---
+const VIEW_KEY = 'factory.view';
+function setView(view) {
+  document.body.dataset.view = view;
+  document.querySelectorAll('[data-choose-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.chooseView === view)));
+}
+function storedView() { try { return localStorage.getItem(VIEW_KEY) === 'board' ? 'board' : 'world'; } catch { return 'world'; } }
+document.querySelector('.view-toggle').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-choose-view]');
+  if (!b) return;
+  setView(b.dataset.chooseView);
+  try { localStorage.setItem(VIEW_KEY, b.dataset.chooseView); } catch { /* not remembered */ }
+});
+setView(storedView());
+
+const world = mountWorld($('#world'), { onOpenJob: openDrawer, onOpenEpic: openEpicDrawer, ...sceneParams(location.search) });
 
 poll();
 setInterval(poll, 2000);
