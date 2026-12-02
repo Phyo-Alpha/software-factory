@@ -5,6 +5,7 @@ import { ROLES, LOCATIONS, deriveWorld } from '../factory/world/model.mjs';
 import { SPRITES } from '../factory/world/sprites.mjs';
 import {
   layout, hitTest, mountWorld, drawScene, sceneParams, initialAnimations, heroLabelBox, questIdText, WALK_MS,
+  groundTiles, roads, placeLabelBox, TERRAIN_COLOURS,
 } from '../factory/world/view.mjs';
 
 const DASHBOARD_HTML = new URL('../factory/dashboard.html', import.meta.url);
@@ -61,6 +62,19 @@ function fakeCtx({ throwing = false } = {}) {
 }
 const callsOf = (calls, name) => calls.filter((c) => c[0] === name);
 const textsOf = (calls) => callsOf(calls, 'fillText').map((c) => c[1]);
+
+/** Job 017: how many calls the background fill and the terrain take (drawScene with no drawables). */
+function terrainLength(images = new Map(), opts = undefined) {
+  const { ctx, calls } = fakeCtx();
+  drawScene(ctx, [], images, opts);
+  return calls.length;
+}
+/** Draws `drawables` and returns only their calls, without the background fill and the terrain. */
+function drawWithoutTerrain(drawables, images = new Map()) {
+  const { ctx, calls } = fakeCtx();
+  drawScene(ctx, drawables, images);
+  return calls.slice(terrainLength(images));
+}
 
 // ---------- AC1: toggle and mount ----------
 
@@ -412,11 +426,8 @@ describe('AC6 drawScene', () => {
     assert.ok(drawn.length > 0);
     assert.ok(drawn.every((c) => c[1] === ready));
     const texts = textsOf(calls);
-    for (const id of Object.keys(LOCATIONS)) {
-      const fileless = SPRITES[`place:${id}`].file === null;
-      const placeholder = fileless || id === 'forge' || id === 'market';
-      assert.equal(texts.includes(LOCATIONS[id].label), placeholder, `place ${id}`);
-    }
+    // Job 017: every place label is drawn, under its rect, whatever the image state.
+    for (const id of Object.keys(LOCATIONS)) assert.ok(texts.includes(LOCATIONS[id].label), `place ${id}`);
     const heroImages = drawn.filter((c) => c[1] === ready).length;
     const expected = drawables.filter((d) => {
       const spriteKey = d.kind === 'place' || d.kind === 'hero' ? d.key
@@ -969,14 +980,12 @@ describe('job 016 AC5 drawn fallbacks replace the grey boxes', () => {
     if (key === 'prop:zzz') return byKey(drawables, 'zzz:builder');
     return byKey(drawables, key);
   };
-  const drawOnly = (d) => {
-    const { ctx, calls } = fakeCtx();
-    drawScene(ctx, [d], new Map());
-    return calls.slice(1); // skip the background fill
-  };
+  const drawOnly = (d) => drawWithoutTerrain([d]); // skip the background fill and the terrain (job 017)
 
   // Keys that gained upstream art (AC4) draw their image instead, so only fileless keys need a shape.
-  for (const key of FALLBACK_KEYS.filter((k) => SPRITES[k].file === null)) {
+  // Job 017: widened to every fileless key.
+  const filelessKeys = [...new Set([...FALLBACK_KEYS, ...Object.keys(SPRITES)])].filter((k) => SPRITES[k].file === null);
+  for (const key of filelessKeys) {
     test(`${key} without a file is a drawn shape, not a placeholder box`, () => {
       const d = drawableFor(key);
       assert.ok(d, `${key}: no drawable`);
@@ -1006,18 +1015,20 @@ describe('job 016 AC5 drawn fallbacks replace the grey boxes', () => {
 
 // ---------- job 016 round 2: human rework after seeing it rendered ----------
 
+// Module level since job 017, which reuses them.
+const REAL_IDS = ['012-world-canvas-village', '016-uncrowd-world-village', '003-x'];
+const realMerged = REAL_IDS.map((id) => job(id, 'merged'));
+const ROUND2_FIXTURES = [
+  ...FIXTURES_AC2,
+  { name: 'real ids at night', world: worldOf(realMerged, NIGHT), now: NIGHT },
+  { name: 'intake at the gate by day', world: worldOf([job('001-in', 'intake'), ...realMerged], DAY), now: DAY },
+  { name: 'busy board', world: worldOf([
+    job('001-build', 'build'), job('002-review', 'review'), job('003-human', 'needs-human'),
+    job('004-merged', 'merged'), job('005-rejected', 'rejected'), job('006-intake', 'intake'),
+  ], DAY), now: DAY },
+];
+
 describe('job 016 round 2 human rework', () => {
-  const REAL_IDS = ['012-world-canvas-village', '016-uncrowd-world-village', '003-x'];
-  const realMerged = REAL_IDS.map((id) => job(id, 'merged'));
-  const ROUND2_FIXTURES = [
-    ...FIXTURES_AC2,
-    { name: 'real ids at night', world: worldOf(realMerged, NIGHT), now: NIGHT },
-    { name: 'intake at the gate by day', world: worldOf([job('001-in', 'intake'), ...realMerged], DAY), now: DAY },
-    { name: 'busy board', world: worldOf([
-      job('001-build', 'build'), job('002-review', 'review'), job('003-human', 'needs-human'),
-      job('004-merged', 'merged'), job('005-rejected', 'rejected'), job('006-intake', 'intake'),
-    ], DAY), now: DAY },
-  ];
 
   test('item 1+4: no hero sprite or label is drawn over any building (tavern, campfire, gate arch included)', () => {
     eachScene(ROUND2_FIXTURES, (drawables, name) => {
@@ -1074,8 +1085,7 @@ describe('job 016 round 2 human rework', () => {
 
   test('item 3: the rejected quest keeps its red X but no "torn" text over its short id', () => {
     const drawables = scene([job('003-x', 'rejected')]);
-    const { ctx, calls } = fakeCtx();
-    drawScene(ctx, drawables.filter((d) => d.questId === '003-x'), new Map());
+    const calls = drawWithoutTerrain(drawables.filter((d) => d.questId === '003-x'));
     const texts = textsOf(calls);
     assert.ok(!texts.includes('torn'));
     assert.ok(texts.includes('003'));
@@ -1097,8 +1107,7 @@ describe('job 016 round 2 human rework', () => {
   test('item 3: the short id gets a dark backing strip so it reads over building art', () => {
     const drawables = scene([job('015-x', 'needs-human')]);
     const q = byKey(drawables, 'quest:015-x');
-    const { ctx, calls } = fakeCtx();
-    drawScene(ctx, [q], new Map());
+    const calls = drawWithoutTerrain([q]);
     const backing = callsOf(calls, 'fillRect').filter((c) => c[2] >= q.y + q.h - 1e-9 && c[3] > 0 && c[4] > 0);
     assert.equal(backing.length, 1, 'one backing rect under the card');
     const at = calls.indexOf(backing[0]);
@@ -1138,5 +1147,382 @@ describe('job 016 round 2 human rework', () => {
     assert.equal(dom.canvas.style.cursor, 'pointer');
     dom.fire(dom.buckets.canvas, 'mousemove', { clientX: 11, clientY: 21 });
     assert.equal(dom.canvas.title, '');
+  });
+});
+
+// ---------- job 017: ground, roads and a balanced village ----------
+
+const W = 480;
+const H = 270;
+const READY = { complete: true, naturalWidth: 10 };
+const placesOf = (drawables) => ofKind(drawables, 'place');
+const BASE_PLACES = placesOf(layout(worldOf([]), { seed: 0 }));
+const placeOf = (id) => byKey(BASE_PLACES, `place:${id}`);
+const OUTSIDE_IDS = Object.keys(LOCATIONS).filter((id) => LOCATIONS[id].outside);
+const TOWN_IDS = Object.keys(LOCATIONS).filter((id) => !LOCATIONS[id].outside);
+const LIGHT = Object.freeze({ bg: '#ffffff', panel: '#f6f8fa', text: '#1f2328' });
+const isHex = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+
+/** Like fakeCtx, but property sets are recorded too, as ['set', prop, value]. */
+function recordingCtx() {
+  const calls = [];
+  const ctx = new Proxy({}, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      return (...args) => { calls.push([prop, ...args]); };
+    },
+    set(target, prop, value) {
+      target[prop] = value;
+      calls.push(['set', prop, value]);
+      return true;
+    },
+  });
+  return { ctx, calls };
+}
+const record = (drawables, images = new Map(), opts = undefined) => {
+  const { ctx, calls } = recordingCtx();
+  drawScene(ctx, drawables, images, opts);
+  return calls;
+};
+/** The recorded terrain calls: an empty scene without its background fill (set fillStyle + fillRect). */
+const terrainOf = (images = new Map(), opts = undefined) => record([], images, opts).slice(2);
+
+/** WCAG relative luminance of a #rrggbb colour. */
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The segments AC2 asks for, worked out independently from LOCATIONS: [from, to, kind] in key order. */
+function expectedRoads(locations) {
+  const ids = Object.keys(locations);
+  const town = ids.filter((id) => !locations[id].outside);
+  const nearestTown = (id) => town.reduce((best, t) => {
+    const d = Math.hypot(locations[t].x - locations[id].x, locations[t].y - locations[id].y);
+    return d < best.d ? { id: t, d } : best;
+  }, { id: null, d: Infinity }).id;
+  return ids.filter((id) => id !== 'square').map((id) => {
+    if (id === 'gate') return ['gate', 'square', 'road'];
+    if (locations[id].outside) return [nearestTown(id), id, 'trail'];
+    return ['square', id, 'road'];
+  });
+}
+
+describe('job 017 AC1 ground layer', () => {
+  const tiles = groundTiles(LOCATIONS);
+
+  test('groundTiles returns a frozen array of frozen { x, y, w, h, tone, shade } tiles', () => {
+    assert.ok(Object.isFrozen(tiles));
+    assert.ok(tiles.length > 0);
+    for (const t of tiles) {
+      assert.ok(Object.isFrozen(t));
+      assert.deepEqual(Object.keys(t).sort(), ['h', 'shade', 'tone', 'w', 'x', 'y']);
+    }
+  });
+
+  test('the tiles form one regular grid that exactly covers 0..480 x 0..270', () => {
+    const size = tiles[0].w;
+    assert.ok(Number.isInteger(size) && size > 0, `tile size ${size}`);
+    assert.equal(W % size, 0);
+    assert.equal(H % size, 0);
+    const seen = new Set();
+    let area = 0;
+    for (const t of tiles) {
+      assert.equal(t.w, size);
+      assert.equal(t.h, size);
+      assert.ok(t.x % size === 0 && t.y % size === 0, `tile off the grid at ${t.x},${t.y}`);
+      assert.ok(inScene(t), `tile outside the scene at ${t.x},${t.y}`);
+      assert.ok(!seen.has(`${t.x},${t.y}`), `two tiles at ${t.x},${t.y}`);
+      seen.add(`${t.x},${t.y}`);
+      area += t.w * t.h;
+    }
+    assert.equal(area, W * H);
+  });
+
+  test('outside places stand on wild ground, town places on grass, and the wild stays near the outside', () => {
+    for (const t of tiles) {
+      assert.ok(t.tone === 'grass' || t.tone === 'wild', t.tone);
+      for (const id of OUTSIDE_IDS) if (overlaps(t, placeOf(id))) assert.equal(t.tone, 'wild', `${id} tile ${t.x},${t.y}`);
+      for (const id of TOWN_IDS) if (overlaps(t, placeOf(id))) assert.equal(t.tone, 'grass', `${id} tile ${t.x},${t.y}`);
+      if (t.tone === 'wild') {
+        const c = centre(t);
+        const near = OUTSIDE_IDS.some((id) => Math.hypot(c.x - LOCATIONS[id].x, c.y - LOCATIONS[id].y) <= 80);
+        assert.ok(near, `wild tile ${t.x},${t.y} is far from every outside place`);
+      }
+    }
+  });
+
+  test('the ground is not a flat fill: integer shades, at least 2 per tone, with no Math.random', () => {
+    const shades = { grass: new Set(), wild: new Set() };
+    for (const t of tiles) {
+      assert.ok(Number.isInteger(t.shade) && t.shade >= 0, `shade ${t.shade}`);
+      shades[t.tone].add(t.shade);
+    }
+    assert.ok(shades.grass.size >= 2, 'grass shades');
+    assert.ok(shades.wild.size >= 2, 'wild shades');
+    const random = Math.random;
+    Math.random = () => { throw new Error('Math.random used'); };
+    try {
+      assert.deepEqual(groundTiles(LOCATIONS), tiles);
+      assert.deepEqual(roads(LOCATIONS), roads(LOCATIONS));
+    } finally {
+      Math.random = random;
+    }
+  });
+
+  test('the ground follows LOCATIONS: a moved forest makes its new spot wild', () => {
+    const moved = groundTiles({ ...LOCATIONS, forest: { ...LOCATIONS.forest, x: 400, y: 200 } });
+    const at = moved.find((t) => t.x <= 400 && 400 < t.x + t.w && t.y <= 200 && 200 < t.y + t.h);
+    assert.equal(at.tone, 'wild');
+  });
+
+  test('drawScene paints every tile as one fillRect right after the background, before the roads', () => {
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, [], new Map());
+    assert.deepEqual(calls[0], ['fillRect', 0, 0, W, H]);
+    const firstPath = calls.findIndex((c) => c[0] === 'beginPath' || c[0] === 'moveTo');
+    assert.ok(firstPath > 0, 'roads follow the ground');
+    const ground = calls.slice(1, firstPath);
+    assert.ok(ground.every((c) => c[0] === 'fillRect'), 'only fillRects between the background and the roads');
+    const key = (r) => `${r[0]},${r[1]},${r[2]},${r[3]}`;
+    assert.deepEqual(ground.map((c) => key(c.slice(1))).sort(), tiles.map((t) => key([t.x, t.y, t.w, t.h])).sort());
+    assert.equal(callsOf(calls.slice(firstPath), 'fillRect').length, 0, 'no ground is painted over the roads');
+  });
+});
+
+describe('job 017 AC2 roads and trails', () => {
+  const segments = roads(LOCATIONS);
+
+  test('roads returns 13 frozen segments: gate to square, square to each town place, trails to the outside', () => {
+    assert.ok(Object.isFrozen(segments));
+    assert.equal(segments.length, 13);
+    for (const s of segments) {
+      assert.ok(Object.isFrozen(s));
+      assert.deepEqual(Object.keys(s).sort(), ['from', 'kind', 'to', 'x1', 'x2', 'y1', 'y2']);
+      assert.deepEqual([s.x1, s.y1, s.x2, s.y2], [LOCATIONS[s.from].x, LOCATIONS[s.from].y, LOCATIONS[s.to].x, LOCATIONS[s.to].y]);
+    }
+    assert.deepEqual(segments.map((s) => [s.from, s.to, s.kind]), expectedRoads(LOCATIONS));
+  });
+
+  test('a trail starts from the nearest town place, the earlier one on a tie', () => {
+    const tied = { square: LOCATIONS.square, a: { label: 'A', x: 0, y: 0, outside: false }, b: { label: 'B', x: 20, y: 0, outside: false }, w: { label: 'W', x: 10, y: 0, outside: true } };
+    assert.deepEqual(roads(tied).find((s) => s.to === 'w').from, 'a');
+  });
+
+  test('moving a place moves its road', () => {
+    const moved = roads({ ...LOCATIONS, market: { ...LOCATIONS.market, x: 10, y: 10 } });
+    const toMarket = moved.find((s) => s.from === 'square' && s.to === 'market');
+    assert.equal(toMarket.x2, 10);
+    assert.equal(toMarket.y2, 10);
+  });
+
+  test('bad input never throws: [] for a non-object, places without finite x or y are skipped', () => {
+    for (const bad of [undefined, null, 7, 'x', [], [LOCATIONS.square]]) assert.deepEqual(roads(bad), []);
+    const skipped = ['market', 'forge', 'junk'];
+    const broken = roads({ ...LOCATIONS, market: { ...LOCATIONS.market, x: NaN }, forge: { ...LOCATIONS.forge, y: '1' }, junk: null });
+    assert.equal(broken.length, 11);
+    assert.ok(broken.every((s) => !skipped.includes(s.from) && !skipped.includes(s.to)));
+    assert.ok(Object.isFrozen(roads(null)));
+  });
+
+  test('all terrain is drawn before any drawable, roads as wide strokes, trails as thin ones', () => {
+    const busy = ROUND2_FIXTURES.find((f) => f.name === 'busy board');
+    const { ctx: emptyCtx, calls: prefix } = fakeCtx();
+    drawScene(emptyCtx, [], new Map());
+    for (const f of [busy, FIXTURES[0], FIXTURES[1]]) {
+      const { ctx, calls } = fakeCtx();
+      drawScene(ctx, layout(f.world, { now: f.now, seed: 7 }), new Map());
+      assert.deepEqual(calls.slice(0, prefix.length), prefix, `${f.name}: terrain is an exact prefix`);
+    }
+    for (const s of segments) {
+      const move = prefix.findIndex((c) => c[0] === 'moveTo' && c[1] === s.x1 && c[2] === s.y1);
+      assert.ok(move >= 0, `moveTo for ${s.from} -> ${s.to}`);
+      assert.ok(prefix.findIndex((c, i) => i > move && c[0] === 'lineTo' && c[1] === s.x2 && c[2] === s.y2) > move, `lineTo for ${s.from} -> ${s.to}`);
+    }
+    assert.equal(callsOf(prefix, 'strokeRect').length, 0);
+    // The line width in force at each stroke, by stroke colour.
+    const widths = { road: new Set(), trail: new Set(), other: new Set() };
+    let style = null;
+    let width = null;
+    for (const c of terrainOf()) {
+      if (c[0] === 'set' && c[1] === 'strokeStyle') style = c[2];
+      if (c[0] === 'set' && c[1] === 'lineWidth') width = c[2];
+      if (c[0] === 'stroke') widths[style === TERRAIN_COLOURS.road ? 'road' : style === TERRAIN_COLOURS.trail ? 'trail' : 'other'].add(width);
+    }
+    assert.ok(widths.road.size > 0 && widths.trail.size > 0, 'both roads and trails are stroked');
+    assert.equal(widths.other.size, 0);
+    assert.ok(Math.min(...widths.road) > Math.max(...widths.trail), 'roads are wider than trails');
+  });
+});
+
+describe('job 017 AC3 a balanced layout', () => {
+  test('place rects never intersect, sit unclamped on their location, and they and their labels stay inside', () => {
+    for (const seed of SEEDS) {
+      const places = placesOf(layout(worldOf([]), { seed }));
+      assert.equal(places.length, 14);
+      for (const p of places) {
+        const loc = LOCATIONS[p.key.slice('place:'.length)];
+        const c = centre(p);
+        assert.ok(Math.abs(c.x - loc.x) <= 0.5 && Math.abs(c.y - loc.y) <= 0.5, `${p.key} clamped: ${fmt(p)}`);
+        assert.ok(inScene(p), `${p.key} outside`);
+        assert.ok(inScene(placeLabelBox(p)), `${p.key} label outside`);
+        for (const q of places) if (p !== q) assert.ok(!overlaps(p, q), `${p.key} ${fmt(p)} on ${q.key} ${fmt(q)}`);
+      }
+    }
+  });
+
+  test('resting clusters stay inside, near home, and clear of every place rect and place label', () => {
+    eachScene(FIXTURES_AC2, (drawables, name, f) => {
+      const places = placesOf(drawables);
+      const obstacles = [...places, ...places.map(placeLabelBox)];
+      for (const h of ofKind(drawables, 'hero')) {
+        const box = heroLabelBox(h);
+        assert.ok(inScene(h) && inScene(box), `${name}: ${h.key} outside`);
+        for (const r of obstacles) {
+          assert.ok(!overlaps(h, r), `${name}: ${h.key} ${fmt(h)} on ${r.key ?? r.text} ${fmt(r)}`);
+          assert.ok(!overlaps(box, r), `${name}: ${h.key} label on ${r.key ?? r.text} ${fmt(r)}`);
+        }
+      }
+      for (const hero of f.world.heroes) assertNear(byKey(drawables, `hero:${hero.role}`), hero.location, `${name}: ${hero.role}`, CROWD_NEAR);
+    });
+  });
+
+  test('the merged-quest row misses every place rect and place label', () => {
+    eachScene(FIXTURES_AC2, (drawables, name) => {
+      const places = placesOf(drawables);
+      const merged = ofKind(drawables, 'quest').filter((q) => byKey(drawables, `seal:${q.questId}`));
+      assert.ok(merged.length > 0 || !name.includes('merged'), `${name}: no merged quests`);
+      for (const q of merged) {
+        const foot = footprint(drawables, q);
+        for (const p of places) {
+          assert.ok(!overlaps(foot, p), `${name}: ${q.key} ${fmt(foot)} on ${p.key} ${fmt(p)}`);
+          assert.ok(!overlaps(foot, placeLabelBox(p)), `${name}: ${q.key} ${fmt(foot)} on the ${p.key} label`);
+        }
+      }
+    });
+  });
+});
+
+describe('job 017 AC4 one label style for every place', () => {
+  test('placeLabelBox: frozen, same font size, wide enough, centred just under the rect; null otherwise', () => {
+    const drawables = scene([job('a', 'merged'), job('b', 'build', { updated: ago(42 * MINUTE) })]);
+    const heights = new Set();
+    for (const d of placesOf(drawables)) {
+      const box = placeLabelBox(d);
+      assert.ok(Object.isFrozen(box));
+      assert.deepEqual(Object.keys(box).sort(), ['h', 'text', 'w', 'x', 'y']);
+      assert.equal(box.text, d.label);
+      assert.ok(box.h >= 4, `${d.key} font ${box.h}`);
+      assert.ok(box.w >= 0.5 * box.h * box.text.length, `${d.key} squeezed: ${box.w}`);
+      assert.equal(box.x + box.w / 2, d.x + d.w / 2, `${d.key} not centred`);
+      assert.ok(box.y >= d.y + d.h && box.y <= d.y + d.h + 2, `${d.key} label y ${box.y}`);
+      heights.add(box.h);
+    }
+    assert.equal(heights.size, 1, 'one font size for every place');
+    for (const d of drawables.filter((x) => x.kind !== 'place')) assert.equal(placeLabelBox(d), null, d.key);
+    const place = placesOf(drawables)[0];
+    for (const bad of [null, undefined, 7, 'place', [], {}, { kind: 'place' }, { ...place, label: 7 }, { ...place, x: NaN }]) {
+      assert.equal(placeLabelBox(bad), null);
+    }
+  });
+
+  test('each place label is one fillText on a palette.bg strip, for ready, fileless and missing art alike', () => {
+    const palette = { bg: '#123456', panel: '#202020', text: '#fafafa' };
+    const drawables = scene([job('a', 'merged'), job('b', 'review')]);
+    const states = {
+      ready: new Map(Object.keys(SPRITES).map((key) => [key, READY])),
+      empty: new Map(),
+      unready: new Map(Object.keys(SPRITES).map((key) => [key, { complete: false, naturalWidth: 0 }])),
+    };
+    for (const [state, images] of Object.entries(states)) {
+      const calls = record(drawables, images, { palette });
+      for (const d of placesOf(drawables)) {
+        const box = placeLabelBox(d);
+        const texts = calls.map((c, i) => [c, i]).filter(([c]) => c[0] === 'fillText' && c[1] === box.text);
+        assert.equal(texts.length, 1, `${state}: ${d.key} label drawn ${texts.length} times`);
+        const [[, , x, y, maxWidth], at] = texts[0];
+        assert.equal(x, box.x + box.w / 2, `${state}: ${d.key} x`);
+        assert.equal(y, box.y, `${state}: ${d.key} y`);
+        assert.ok(maxWidth <= box.w, `${state}: ${d.key} maxWidth`);
+        const before = calls.slice(0, at);
+        assert.equal(before.findLast((c) => c[0] === 'set' && c[1] === 'textBaseline')?.[2], 'top', `${state}: ${d.key} baseline`);
+        const strip = before.findLastIndex((c) => c[0] === 'fillRect' && c[1] === box.x && c[2] === box.y && c[3] === box.w && c[4] === box.h);
+        assert.ok(strip >= 0, `${state}: ${d.key} has no backing strip`);
+        assert.equal(calls.slice(0, strip).findLast((c) => c[0] === 'set' && c[1] === 'fillStyle')?.[2], palette.bg, `${state}: ${d.key} strip colour`);
+      }
+    }
+  });
+
+  test('place labels overlap no other label, no place, and no hero or hero label in any fixture', () => {
+    const labels = BASE_PLACES.map(placeLabelBox);
+    for (const a of labels) {
+      for (const b of labels) if (a !== b) assert.ok(!overlaps(a, b), `labels ${a.text} and ${b.text}`);
+      for (const p of BASE_PLACES) assert.ok(!overlaps(a, p), `label ${a.text} on ${p.key}`);
+    }
+    eachScene(ROUND2_FIXTURES, (drawables, name) => {
+      for (const label of placesOf(drawables).map(placeLabelBox)) {
+        for (const h of ofKind(drawables, 'hero')) {
+          assert.ok(!overlaps(label, h) && !overlaps(label, heroLabelBox(h)), `${name}: ${label.text} label and ${h.key}`);
+        }
+      }
+    });
+  });
+});
+
+describe('job 017 AC5 every place has its own art', () => {
+  const fileless = Object.keys(SPRITES).filter((key) => key.startsWith('place:') && SPRITES[key].file === null);
+
+  test('the watchtower lost the shared barracks file and is drawn instead', () => {
+    assert.ok(fileless.includes('place:watchtower'));
+  });
+
+  for (const key of fileless) {
+    test(`${key} alone is a drawn shape with its label, not a placeholder box`, () => {
+      const d = placeOf(key.slice('place:'.length));
+      const calls = drawWithoutTerrain([d]);
+      assert.equal(callsOf(calls, 'strokeRect').length, 0, 'placeholder strokeRect');
+      assert.ok(callsOf(calls, 'beginPath').length >= 1, 'no beginPath');
+      assert.ok(callsOf(calls, 'fill').length + callsOf(calls, 'stroke').length >= 1, 'nothing filled or stroked');
+      assert.ok(textsOf(calls).includes(placeLabelBox(d).text));
+    });
+  }
+
+  test('each fileless place draws its own shape', () => {
+    const shapes = fileless.map((key) => drawWithoutTerrain([placeOf(key.slice('place:'.length))]).map((c) => c[0]).join(' '));
+    assert.equal(new Set(shapes).size, shapes.length);
+  });
+});
+
+describe('job 017 AC6 deterministic, theme-aware terrain', () => {
+  test('the same input draws the same calls, and the terrain ignores time, animation and seed', () => {
+    const world = ROUND2_FIXTURES.find((f) => f.name === 'busy board').world;
+    const drawables = layout(world, { now: DAY, seed: 7 });
+    assert.deepEqual(record(drawables, new Map(), { time: 99 }), record(drawables, new Map(), { time: 99 }));
+    const n = terrainOf().length + 2;
+    const prefix = (d, opts) => record(d, new Map(), opts).slice(0, n);
+    const base = prefix(drawables, { time: 0, animate: false });
+    assert.deepEqual(prefix(drawables, { time: 12345, animate: false }), base);
+    assert.deepEqual(prefix(drawables, { time: 0, animate: true }), base);
+    assert.deepEqual(prefix(layout(world, { now: DAY, seed: 0 }), {}), prefix(layout(world, { now: DAY, seed: 7 }), {}));
+  });
+
+  test('TERRAIN_COLOURS is a frozen map of mid-tone #rrggbb colours, the only ones the terrain uses', () => {
+    assert.ok(Object.isFrozen(TERRAIN_COLOURS));
+    const values = Object.values(TERRAIN_COLOURS);
+    assert.ok(values.length >= 4);
+    for (const value of values) {
+      assert.ok(isHex(value), value);
+      const l = luminance(value);
+      assert.ok(l >= 0.03 && l <= 0.45, `${value} luminance ${l.toFixed(3)}`);
+    }
+    const styles = terrainOf().filter((c) => c[0] === 'set' && (c[1] === 'fillStyle' || c[1] === 'strokeStyle'));
+    assert.ok(styles.length > 0);
+    for (const [, prop, value] of styles) assert.ok(values.includes(value), `${prop} ${value} is not a terrain colour`);
+  });
+
+  test('the terrain is the same under the dark and the light palette', () => {
+    assert.deepEqual(terrainOf(new Map(), { palette: LIGHT }), terrainOf());
+    assert.deepEqual(record([], new Map(), { palette: LIGHT }).slice(0, 2), [['set', 'fillStyle', LIGHT.bg], ['fillRect', 0, 0, W, H]]);
   });
 });

@@ -80,6 +80,40 @@ describe('AC1 cast, places and constants', () => {
     }
   });
 
+  test('job 017 AC3: respacing keeps every id, label, outside flag and the key order', () => {
+    assert.deepEqual(Object.entries(LOCATIONS).map(([id, p]) => [id, p.label, p.outside]), [
+      ['square', 'Quest board square', false],
+      ['gate', 'Town gate', false],
+      ['forest', 'Far forest', true],
+      ['camp', 'Expedition camp', true],
+      ['scriptorium', 'Scriptorium', false],
+      ['forge', 'Forge', false],
+      ['training-yard', 'Training yard', false],
+      ['watchtower', 'Watchtower', false],
+      ['market', 'Market', false],
+      ['studio', 'Studio', false],
+      ['library', 'Library', false],
+      ['castle', 'Castle', false],
+      ['tavern', 'Tavern', false],
+      ['campfire', 'Campfire', false],
+    ]);
+  });
+
+  test('job 017 AC3: places use the whole scene, 1 to 4 place centres in each 160x135 cell of a 3x2 grid', () => {
+    const counts = new Map();
+    for (const { x, y } of Object.values(LOCATIONS)) {
+      // A centre on a boundary belongs to the right or lower cell.
+      const cell = `${Math.min(2, Math.floor(x / 160))},${Math.min(1, Math.floor(y / 135))}`;
+      counts.set(cell, (counts.get(cell) ?? 0) + 1);
+    }
+    for (let col = 0; col < 3; col += 1) {
+      for (let row = 0; row < 2; row += 1) {
+        const n = counts.get(`${col},${row}`) ?? 0;
+        assert.ok(n >= 1 && n <= 4, `cell ${col},${row} holds ${n} places`);
+      }
+    }
+  });
+
   test('IDLE_SLEEP_MINUTES is 15 and TERMINAL is the frozen list of end stages', () => {
     assert.equal(IDLE_SLEEP_MINUTES, 15);
     assert.deepEqual(TERMINAL, ['merged', 'needs-human', 'rejected']);

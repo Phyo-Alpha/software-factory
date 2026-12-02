@@ -145,6 +145,15 @@ test('job 016 AC4 every PNG has a NOTICE Files row with its upstream .png path',
   }
 });
 
+test('job 017 AC5 no two places share a sprite file; the watchtower is drawn, the training yard keeps the barracks', () => {
+  const placeFiles = Object.entries(SPRITES)
+    .filter(([key, entry]) => key.startsWith('place:') && entry.file !== null)
+    .map(([, entry]) => entry.file);
+  assert.equal(new Set(placeFiles).size, placeFiles.length, `shared place files: ${placeFiles.join(', ')}`);
+  assert.deepEqual(SPRITES['place:watchtower'], { file: null });
+  assert.equal(SPRITES['place:training-yard'].file, 'place-barracks.png');
+});
+
 test('AC6 lint checks sprites.mjs and package.json has no dependencies', () => {
   const pkg = JSON.parse(readFileSync(PACKAGE_JSON, 'utf8'));
   assert.ok(pkg.scripts.lint.includes('node --check factory/world/sprites.mjs'),
