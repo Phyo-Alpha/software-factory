@@ -39,11 +39,11 @@ const assistant = (model, id, u, text = 'hello') => ({
 
 const jsonl = (rows) => rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n';
 
-/** Fresh temp root with factory/ and an optional config.json; caller removes it. */
+/** Fresh temp root with factory/ and a config.json (none when config is false); caller removes it. */
 function freshRoot({ config = { prices: PRICES } } = {}) {
   const r = fs.mkdtempSync(path.join(os.tmpdir(), 'activity-cost-'));
   fs.mkdirSync(path.join(r, 'factory'));
-  if (config !== undefined) {
+  if (config !== false) {
     const text = typeof config === 'string' ? config : JSON.stringify(config);
     fs.writeFileSync(path.join(r, 'factory', 'config.json'), text);
   }
@@ -436,7 +436,7 @@ test('AC5 a symlinked transcript is refused', (t) => {
 
 test('AC5 a missing or bad config still logs cost lines with usd null', () => {
   const tr = writeTranscript(GOOD_TRANSCRIPT());
-  const configs = [undefined, '{not json', JSON.stringify({ tracker: 'github' }),
+  const configs = [false, '{not json', JSON.stringify({ tracker: 'github' }),
     JSON.stringify({ prices: [] }), JSON.stringify({ prices: 'cheap' }), JSON.stringify({ prices: null }), 'null'];
   try {
     for (const config of configs) {
