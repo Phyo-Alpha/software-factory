@@ -6,7 +6,7 @@
   "dashboardPort": 8000,
   "reviewers": ["security", "ux", "ui", "code"],
   "prices": {
-    "claude-opus-5-5": { "input": 4, "cacheWrite1h": 8, "cacheRead": 0.2, "output": 20 },
-    "claude-sonnet-5-5": { "input": 2, "cacheWrite1h": 4, "cacheRead": 0.1, "output": 10 }
+    "claude-opus-5-5": { "input": 4, "cacheWrite5m": 5, "cacheWrite1h": 8, "cacheRead": 0.2, "output": 20 },
+    "claude-sonnet-5-5": { "input": 2, "cacheWrite5m": 2.5, "cacheWrite1h": 4, "cacheRead": 0.1, "output": 10 }
   }
 }
