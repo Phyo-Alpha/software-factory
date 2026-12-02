@@ -6,7 +6,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|WebFetch",
         "hooks": [
           {
             "type": "command",
@@ -21,6 +21,7 @@
     "allow": [
       "Bash(node factory/tracker/index.mjs *)",
       "Bash(node factory/pr.mjs *)",
+      "Bash(node factory/epic.mjs *)",
       "Bash(git fetch*)",
       "Bash(git pull --ff-only*)",
       "Bash(git -C * fetch*)",
@@ -49,9 +50,13 @@
       "Bash(npm run lint*)",
       "Bash(node --test*)",
       "Edit(factory/**)",
-      "Write(factory/**)",
       "Edit(.worktrees/**)",
-      "Write(.worktrees/**)"
+      "WebSearch",
+      "WebFetch(domain:api.github.com)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "WebFetch(domain:developer.mozilla.org)",
+      "WebFetch(domain:www.npmjs.com)"
     ],
     "deny": [
       "Bash(git push*)",
@@ -59,7 +64,11 @@
       "Bash(git reset --hard*)",
       "Bash(git clean*)",
       "Bash(git branch -D*)",
-      "Bash(git merge*--strategy*ours*)"
+      "Bash(git merge*--strategy*ours*)",
+      "Read(.env*)",
+      "Read(**/.env*)",
+      "Read(.claude/settings.local.json)",
+      "Read(**/.claude/settings.local.json)"
     ]
   }
 }

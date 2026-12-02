@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(here, '..', 'factory', 'hooks', 'researcher-guard.mjs');
@@ -17,6 +17,13 @@ before(() => {
   fs.mkdirSync(path.join(root, 'factory', 'jobs', '007-researcher-agent'), { recursive: true });
   fs.mkdirSync(path.join(root, 'factory', 'epics', '8'), { recursive: true });
   fs.mkdirSync(path.join(root, 'factory', 'proposals'), { recursive: true });
+  fs.mkdirSync(path.join(root, '.claude'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, '.claude', 'settings.json'),
+    JSON.stringify({
+      permissions: { allow: ['WebSearch', 'WebFetch(domain:api.github.com)', 'WebFetch(domain:www.npmjs.com)', 'Edit(factory/**)'] },
+    }),
+  );
 });
 
 after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -118,12 +125,63 @@ test('blocks a symlinked job folder', (t) => {
   assert.equal(run(researcher(path.join(link, 'research.md'))).code, 2);
 });
 
-test('settings.json wires the guard as a PreToolUse hook on file-writing tools', () => {
+const fetch = (url) => ({
+  hook_event_name: 'PreToolUse',
+  agent_type: 'researcher',
+  tool_name: 'WebFetch',
+  tool_input: { url, prompt: 'summarise' },
+});
+
+test('allows researcher fetching allowlisted domains', () => {
+  for (const url of ['https://api.github.com/repos/nodejs/node', 'https://www.npmjs.com/package/x', 'http://api.github.com/x', 'https://API.GitHub.com./search']) {
+    const r = run(fetch(url));
+    assert.equal(r.code, 0, `${url}: ${r.stderr}`);
+  }
+});
+
+test('blocks researcher fetching other domains, lookalikes and subdomains', () => {
+  for (const url of ['https://example.com', 'https://github.com.evil.example/x', 'https://evilapi.github.com/x', 'https://npmjs.com/x', 'https://sub.api.github.com/x']) {
+    const r = run(fetch(url));
+    assert.equal(r.code, 2, url);
+    assert.match(r.stderr, /may fetch only domains allowlisted/);
+  }
+});
+
+test('blocks local, credentialed, odd-port and non-http URLs', () => {
+  for (const url of ['http://localhost:8000/', 'http://127.0.0.1/', 'http://[::1]/', 'http://169.254.169.254/latest/meta-data', 'file:///C:/secret.txt', 'https://user:pw@api.github.com/', 'https://api.github.com:8443/', 'not a url', '']) {
+    assert.equal(run(fetch(url)).code, 2, JSON.stringify(url));
+  }
+});
+
+test('fetch fails closed when the allowlist cannot be read', () => {
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'rguard-bare-'));
+  try {
+    const r = run(fetch('https://api.github.com/'), { env: { CLAUDE_PROJECT_DIR: bare } });
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /cannot read the domain allowlist/);
+  } finally {
+    fs.rmSync(bare, { recursive: true, force: true });
+  }
+});
+
+test('other agents may fetch anything', () => {
+  assert.equal(run({ ...fetch('https://example.com'), agent_type: 'reviewer-security' }).code, 0);
+  assert.equal(run({ tool_name: 'WebFetch', tool_input: { url: 'https://example.com' } }).code, 0);
+});
+
+test('settings.json wires the guard as a PreToolUse hook on write tools and WebFetch', () => {
   const s = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
   const entries = s.hooks?.PreToolUse ?? [];
   const hit = entries.find((e) => e.hooks?.some((h) => h.type === 'command' && h.command.includes('factory/hooks/researcher-guard.mjs')));
   assert.ok(hit, 'researcher-guard hook missing from .claude/settings.json');
-  for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+  for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch']) {
     assert.ok(hit.matcher.split('|').includes(tool), `matcher lacks ${tool}`);
   }
+});
+
+test('the real settings.json allowlist is non-empty and has no wildcards', async () => {
+  const { loadFetchDomains } = await import(pathToFileURL(SCRIPT).href);
+  const domains = loadFetchDomains(path.resolve(here, '..'));
+  assert.ok(domains.length > 0);
+  for (const d of domains) assert.match(d, /^[a-z0-9-]+(\.[a-z0-9-]+)+$/);
 });
