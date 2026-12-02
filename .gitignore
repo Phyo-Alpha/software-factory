@@ -1,6 +1,7 @@
 node_modules/
 .worktrees/
 factory/board.json
+factory/activity.jsonl*
 factory/jobs/*
 !factory/jobs/.gitkeep
 factory/epics/
