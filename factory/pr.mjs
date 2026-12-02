@@ -12,8 +12,10 @@ import { ghRunner } from './tracker/github.mjs';
 const BRANCH = /^factory\/[0-9]{3}-[a-z0-9-]+$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function gh(args) {
-  return (await ghRunner(args)).trim();
+// opts are forwarded to ghRunner; read-only calls pass { idempotent: true } so
+// they also retry on dropped connections. Writes keep the safe default.
+export async function gh(args, opts) {
+  return (await ghRunner(args, opts)).trim();
 }
 
 export function assertBranch(branch) {
@@ -27,7 +29,7 @@ export function prBody(issueNumber, body) {
 
 async function view(branch) {
   try {
-    return JSON.parse(await gh(['pr', 'view', branch, '--json', 'url,isDraft,state,number']));
+    return JSON.parse(await gh(['pr', 'view', branch, '--json', 'url,isDraft,state,number'], { idempotent: true }));
   } catch {
     return null;
   }
@@ -36,7 +38,7 @@ async function view(branch) {
 async function waitForChecks(branch, { attempts = 12, delayMs = 10_000 } = {}) {
   for (let i = 0; i < attempts; i++) {
     try {
-      await gh(['pr', 'checks', branch, '--watch', '--fail-fast', '--interval', '10']);
+      await gh(['pr', 'checks', branch, '--watch', '--fail-fast', '--interval', '10'], { idempotent: true });
       return;
     } catch (err) {
       const msg = `${err.stdout ?? ''}${err.stderr ?? ''}`;
@@ -74,7 +76,7 @@ async function main([command, branch, ...args]) {
       if (pr.isDraft) await gh(['pr', 'ready', branch]);
       await waitForChecks(branch);
       await gh(['pr', 'merge', branch, '--merge']);
-      const repo = await gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']);
+      const repo = await gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { idempotent: true });
       await gh(['api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${branch}`]).catch(() => null);
       return console.log(`merged ${pr.url}`);
     }

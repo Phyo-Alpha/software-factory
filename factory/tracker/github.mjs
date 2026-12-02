@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-const exec = promisify(execFile);
+const execFileAsync = promisify(execFile);
 
 export const LABELS = Object.freeze({
   queue: 'factory',
@@ -17,18 +17,62 @@ export const LABELS = Object.freeze({
 const STATE_LABELS = [LABELS.inProgress, LABELS.needsHuman, LABELS.needsInfo];
 const COMMENT_PREFIX = '🏭 **factory:** ';
 
-// Connection-level failures (request never reached GitHub) are safe to retry.
-const TRANSIENT = /TLS handshake|ECONNRESET|ETIMEDOUT|connection reset|i\/o timeout|unexpected EOF|HTTP 50[234]/i;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// `gh` failure classes:
+//   connect   - the request never left (dial, DNS, TLS handshake): always safe to retry.
+//   ambiguous - the connection dropped mid-request, or GitHub's edge answered 502/503/504:
+//               the write may already have been applied, so only idempotent calls retry.
+//   other     - a real answer from GitHub (4xx), auth, missing binary: never retry.
+// Go's net/http (gh is a Go binary) prefixes dial-phase errors with these markers.
+const CONNECT = /dial tcp|connectex:|\blookup \S+(:| on )|no such host|TLS handshake|connection refused/i;
+const AMBIGUOUS = /wsarecv|wsasend|forcibly closed|connection reset|ECONNRESET|broken pipe|unexpected EOF|i\/o timeout|Client\.Timeout exceeded|ETIMEDOUT/i;
+const HTTP_STATUS = /\bHTTP (\d{3})\b/;
+const RETRYABLE_HTTP = new Set(['502', '503', '504']);
+const CONNECT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+const AMBIGUOUS_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNABORTED']);
 
-export async function ghRunner(args, { retries = 3 } = {}) {
+/**
+ * Classify a failed `gh` call as 'connect' | 'ambiguous' | 'other'.
+ * Reads err.stderr only: for execFile, err.message starts with the full command
+ * line, which can contain user text (an issue or comment body).
+ */
+export function classifyGhError(err) {
+  const stderr = String(err?.stderr ?? '').trim();
+  if (!stderr) {
+    const code = err?.code;
+    if (CONNECT_CODES.has(code)) return 'connect';
+    if (AMBIGUOUS_CODES.has(code)) return 'ambiguous';
+    return 'other';
+  }
+  // An HTTP status means GitHub answered, so the connection itself was fine.
+  const status = stderr.match(HTTP_STATUS)?.[1];
+  if (status) return RETRYABLE_HTTP.has(status) ? 'ambiguous' : 'other';
+  if (CONNECT.test(stderr)) return 'connect';
+  if (AMBIGUOUS.test(stderr)) return 'ambiguous';
+  return 'other';
+}
+
+const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const backoffMs = (attempt) => 1000 * 2 ** attempt;
+
+async function execGh(args) {
+  const { stdout } = await execFileAsync('gh', args, { maxBuffer: 20 * 1024 * 1024, windowsHide: true });
+  return stdout;
+}
+
+/**
+ * Run `gh` and resolve to stdout. Connect errors always retry; ambiguous errors
+ * retry only when the caller says the call is idempotent; anything else throws.
+ * The original error object is rethrown, so err.stderr is kept.
+ */
+export async function ghRunner(args, { retries = 3, idempotent = false, exec = execGh, sleep = defaultSleep } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const { stdout } = await exec('gh', args, { maxBuffer: 20 * 1024 * 1024, windowsHide: true });
-      return stdout;
+      return await exec(args);
     } catch (err) {
-      if (attempt >= retries || !TRANSIENT.test(`${err.stderr ?? ''} ${err.message}`)) throw err;
-      await sleep(1000 * 2 ** attempt);
+      const kind = classifyGhError(err);
+      const retryable = kind === 'connect' || (kind === 'ambiguous' && idempotent);
+      if (attempt >= retries || !retryable) throw err;
+      await sleep(backoffMs(attempt));
     }
   }
 }
@@ -67,20 +111,118 @@ export function toTask(issue) {
   };
 }
 
-export function createTracker({ run = ghRunner, repo } = {}) {
+// Non-idempotent creates (issue, comment) are sent at most this many times.
+const MAX_CREATE_POSTS = 3;
+// Sub-issue link POSTs are sent at most this many times by the tracker.
+const MAX_LINK_POSTS = 2;
+// A created resource found by lookup must be no older than this before the first
+// POST, which allows for clock skew while ignoring old issues with the same title.
+const LOOKUP_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * `gh api` sends POST when -f/-F fields are given without -X, so "no -X" is not GET.
+ * Idempotent: GET or DELETE, or no fields and no -X.
+ */
+function isIdempotentRequest(args) {
+  const method = args.includes('-X') ? args[args.indexOf('-X') + 1]?.toUpperCase() : null;
+  if (method) return method === 'GET' || method === 'DELETE';
+  return !args.includes('-f') && !args.includes('-F');
+}
+
+function errorReason(err) {
+  return String(err?.stderr ?? '').trim() || err?.message || String(err);
+}
+
+export function createTracker({ run = ghRunner, repo, sleep = defaultSleep } = {}) {
   let repoName = repo;
   const repoPath = async () => {
-    repoName ??= (await run(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])).trim();
+    repoName ??= (await run(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { idempotent: true })).trim();
     return `repos/${repoName}`;
   };
-  const api = async (path, args = []) => {
-    const out = await run(['api', `${await repoPath()}/${path}`, ...args]);
+  const api = async (path, args = [], { idempotent = isIdempotentRequest(args) } = {}) => {
+    const out = await run(['api', `${await repoPath()}/${path}`, ...args], { idempotent });
     return out.trim() ? JSON.parse(out) : null;
   };
-  const addLabel = (n, label) => api(`issues/${n}/labels`, ['-X', 'POST', '-f', `labels[]=${label}`]);
+  const addLabel = (n, label) => api(`issues/${n}/labels`, ['-X', 'POST', '-f', `labels[]=${label}`], { idempotent: true });
   const removeLabel = (n, label) =>
     api(`issues/${n}/labels/${encodeURIComponent(label)}`, ['-X', 'DELETE']).catch(() => null);
-  const comment = (n, text) => api(`issues/${n}/comments`, ['-X', 'POST', '-f', `body=${COMMENT_PREFIX}${text}`]);
+
+  /**
+   * Send a non-idempotent POST. On an ambiguous failure the write may have landed,
+   * so look it up before sending again. At most MAX_CREATE_POSTS POSTs, and a
+   * lookup follows every ambiguous failure (including the last) before throwing.
+   */
+  const postOnce = async (send, lookup) => {
+    const startedAt = Date.now();
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await send();
+      } catch (err) {
+        if (classifyGhError(err) !== 'ambiguous') throw err;
+        const found = await lookup(startedAt);
+        if (found) return found;
+        if (attempt >= MAX_CREATE_POSTS) throw err;
+        await sleep(backoffMs(attempt - 1));
+      }
+    }
+  };
+
+  const comment = (n, text) => {
+    const body = `${COMMENT_PREFIX}${text}`;
+    const findComment = async (startedAt) => {
+      const since = new Date(startedAt - LOOKUP_WINDOW_MS).toISOString();
+      const recent = (await api(`issues/${n}/comments?since=${encodeURIComponent(since)}&per_page=100`)) ?? [];
+      const latest = recent.filter((c) => String(c.body ?? '').startsWith(COMMENT_PREFIX)).at(-1);
+      return latest?.body === body ? latest : null;
+    };
+    return postOnce(() => api(`issues/${n}/comments`, ['-X', 'POST', '-f', `body=${body}`], { idempotent: false }), findComment);
+  };
+
+  /** Create an issue without duplicating it. Returns { issue, linked } (linked: found under parentId). */
+  const createIssue = async ({ title, body, labels, parentId }) => {
+    const fields = labels.flatMap((l) => ['-f', `labels[]=${l}`]);
+    const isMatch = (startedAt) => (issue) => !issue.pull_request
+      && String(issue.title ?? '').trim() === title.trim()
+      && Date.parse(issue.created_at) >= startedAt - LOOKUP_WINDOW_MS;
+    const findIssue = async (startedAt) => {
+      if (parentId) {
+        const linked = ((await api(`issues/${parentId}/sub_issues`)) ?? []).find(isMatch(startedAt));
+        if (linked) return { issue: linked, linked: true };
+      }
+      const recentPath = `issues?state=all&labels=${encodeURIComponent(labels[0])}&sort=created&direction=desc&per_page=30`;
+      const recent = ((await api(recentPath)) ?? []).find(isMatch(startedAt));
+      return recent ? { issue: recent, linked: false } : null;
+    };
+    const send = async () => ({
+      issue: await api('issues', ['-X', 'POST', '-f', `title=${title}`, '-f', `body=${body}`, ...fields], { idempotent: false }),
+      linked: false,
+    });
+    return postOnce(send, findIssue);
+  };
+
+  const isAttached = async (parentId, child) => {
+    try {
+      return ((await api(`issues/${parentId}/sub_issues`)) ?? []).some((i) => i.id === child.id);
+    } catch {
+      return false;
+    }
+  };
+
+  /** Link child under parentId. Checks the parent before re-sending; names both numbers on failure. */
+  const attachChild = async (parentId, child) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await api(`issues/${parentId}/sub_issues`, ['-X', 'POST', '-F', `sub_issue_id=${child.id}`], { idempotent: true });
+        return;
+      } catch (err) {
+        if (await isAttached(parentId, child)) return;
+        if (attempt >= MAX_LINK_POSTS || classifyGhError(err) === 'other') {
+          throw new Error(`created #${child.number} but could not attach it to #${parentId}: ${errorReason(err)}`, { cause: err });
+        }
+        await sleep(backoffMs(attempt - 1));
+      }
+    }
+  };
 
   return {
     async ready() {
@@ -134,20 +276,19 @@ export function createTracker({ run = ghRunner, repo } = {}) {
     comment,
 
     async createChild(parentId, title, body) {
-      const child = await api('issues', ['-X', 'POST', '-f', `title=${title}`, '-f', `body=${body}`, '-f', `labels[]=${LABELS.queue}`]);
-      await api(`issues/${parentId}/sub_issues`, ['-X', 'POST', '-F', `sub_issue_id=${child.id}`]);
+      const { issue: child, linked } = await createIssue({ title, body, labels: [LABELS.queue], parentId });
+      if (!linked) await attachChild(parentId, child);
       return toTask(child);
     },
     async block(id, blockerId) {
       const blocker = await api(`issues/${blockerId}`);
-      await api(`issues/${id}/dependencies/blocked_by`, ['-X', 'POST', '-F', `issue_id=${blocker.id}`]);
+      await api(`issues/${id}/dependencies/blocked_by`, ['-X', 'POST', '-F', `issue_id=${blocker.id}`], { idempotent: true });
     },
     /** New top-level issue. kind: 'feature' (queued), 'epic' (for /factory plan), 'self' (infra, not queued). */
     async create(title, body, kind = 'feature') {
       const labels = { feature: [LABELS.queue], epic: [LABELS.epic], self: [LABELS.self] }[kind];
       if (!labels) throw new Error(`unknown issue kind: ${kind}`);
-      const fields = labels.flatMap((l) => ['-f', `labels[]=${l}`]);
-      return toTask(await api('issues', ['-X', 'POST', '-f', `title=${title}`, '-f', `body=${body}`, ...fields]));
+      return toTask((await createIssue({ title, body, labels })).issue);
     },
 
     async children(id) {
