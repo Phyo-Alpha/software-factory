@@ -135,6 +135,16 @@ test('AC5 every used file exists, its frames fit the image, and no PNG is orphan
   }
 });
 
+test('job 016 AC4 every PNG has a NOTICE Files row with its upstream .png path', () => {
+  const notice = readFileSync(artFile('NOTICE.md'), 'utf8');
+  const rows = new Map([...notice.matchAll(/^\|\s*`([^`]+)`\s*\|\s*`([^`]*)`\s*\|\s*$/gm)].map((m) => [m[1], m[2]]));
+  for (const name of pngNames()) {
+    assert.ok(rows.has(name), `NOTICE.md Files table has no row for ${name}`);
+    const upstream = rows.get(name);
+    assert.ok(upstream.trim().length > 0 && upstream.endsWith('.png'), `${name}: upstream path ${JSON.stringify(upstream)} must end in .png`);
+  }
+});
+
 test('AC6 lint checks sprites.mjs and package.json has no dependencies', () => {
   const pkg = JSON.parse(readFileSync(PACKAGE_JSON, 'utf8'));
   assert.ok(pkg.scripts.lint.includes('node --check factory/world/sprites.mjs'),

@@ -6,7 +6,8 @@
 // - Frames are a horizontal strip of `frames` cells, each `w` x `h` pixels, starting at
 //   `(x, y)`. Upstream ships one frame per file, so every entry here has `frames: 1` and
 //   covers the whole image (w and h are the PNG's IHDR size).
-// - `{ file: null }` means upstream has nothing suitable: draw a labelled placeholder.
+// - `{ file: null }` means upstream has nothing suitable: view.mjs draws a simple shape instead
+//   (gate arch, camp tent, wax-seal disc, zzz glyphs).
 // Role and location ids match factory/world/model.mjs by name only.
 
 const sprite = (file, w, h) => Object.freeze({ file, x: 0, y: 0, w, h, frames: 1 });
@@ -31,12 +32,12 @@ export const SPRITES = Object.freeze({
   'place:gate': none(),
   'place:forest': sprite('place-forest.png', 210, 248),
   'place:camp': none(),
-  'place:scriptorium': none(),
+  'place:scriptorium': sprite('place-scriptorium.png', 922, 778),
   'place:forge': sprite('place-forge.png', 590, 448),
   'place:training-yard': sprite('place-barracks.png', 926, 610),
   'place:watchtower': sprite('place-barracks.png', 926, 610),
   'place:market': sprite('place-market.png', 374, 172),
-  'place:studio': none(),
+  'place:studio': sprite('place-studio.png', 636, 494),
   'place:library': sprite('place-library.png', 810, 766),
   'place:castle': sprite('place-castle.png', 898, 742),
   'place:tavern': sprite('place-tavern.png', 696, 560),
