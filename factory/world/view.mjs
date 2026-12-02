@@ -24,9 +24,16 @@ const HERO_SIZE = Object.freeze({ w: 12, h: 18 });
 const QUEST_SIZE = Object.freeze({ w: 12, h: 9 });
 const FLAG_SIZE = Object.freeze({ w: 8, h: 12 });
 // Heroes gather in front of a place, quests are pinned above it.
-const HERO_GRID = Object.freeze({ cols: 5, slots: 15, dx: 14, dy: 20, baseDy: 8 });
 const QUEST_GRID = Object.freeze({ cols: 4, slots: 12, dx: 15, dy: 11, baseDy: -16 });
+// Merged quests hang in one tidy row above the tavern, clear of the heroes resting in front of it.
+const MERGED_ROW = Object.freeze({ cols: MERGED_SHOWN, slots: MERGED_SHOWN, dx: 17, dy: 0, baseDy: -28 });
 const JITTER = 3; // logical units of seeded wobble inside a cluster
+// How far a laid-out rect can drift from its nominal spot: half the jitter plus rectAt's rounding.
+const DRIFT = JITTER / 2 + 0.5;
+// Hero labels: the name only, in a box under the sprite (the full "<name> the <cls>" is the hover title).
+const HERO_LABEL = Object.freeze({ size: 4, gap: 1, charWidth: 0.55 });
+// Hero clusters: balanced rows of at most maxCols, spaced so no sprite or label can touch a neighbour.
+const HERO_GRID = Object.freeze({ maxCols: 6, baseDy: 8, spacing: 2 * DRIFT + 1 });
 
 const REVIEW_KEYS = ['security', 'ux', 'ui', 'code'];
 const HOME_OF = new Map(ROLES.map((r) => [r.role, r.home]));
@@ -36,6 +43,12 @@ const DEFAULT_PALETTE = Object.freeze({ bg: '#0d0f12', panel: '#14171c', text: '
 const FLAG_COLOURS = Object.freeze({ pending: '#8b939e', PASS: '#3fb950', CHANGES: '#f85149' });
 const RED = '#f85149';
 const PARCHMENT = '#d9c48f';
+// Earthy tones for the drawn fallbacks (sprites upstream has no art for).
+const STONE = '#8a8478';
+const STONE_DARK = '#5c574f';
+const TENT = '#b08a5a';
+const TENT_DARK = '#6e4f2f';
+const WAX_RED = '#a8231b';
 const FONT = 'system-ui, sans-serif';
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -112,22 +125,80 @@ function visibleQuests(quests) {
   return quests.filter((q) => q.stage !== 'merged' || keep.has(q.id));
 }
 
+/** Merged quests get their own unjittered row (board order); the rest keep the jittered grid. */
 function questDrawables(quests, seed) {
-  const centres = clusterCentres(quests, (q) => q.location, QUEST_GRID);
-  return quests.map((q, i) => {
+  const isMerged = (q) => q.stage === 'merged';
+  const merged = quests.filter(isMerged);
+  const others = quests.filter((q) => !isMerged(q));
+  const centreOf = new Map([
+    ...clusterCentres(merged, (q) => q.location, MERGED_ROW).map((c, i) => [merged[i], c]),
+    ...clusterCentres(others, (q) => q.location, QUEST_GRID).map((c, i) => [others[i], c]),
+  ]);
+  return quests.map((q) => {
     const key = `quest:${q.id}`;
-    const [jx, jy] = jitterOf(seed, key);
-    return drawable('quest', key, rectAt(centres[i].cx + jx, centres[i].cy + jy, QUEST_SIZE), q.id, { questId: q.id });
+    const [jx, jy] = isMerged(q) ? [0, 0] : jitterOf(seed, key);
+    const { cx, cy } = centreOf.get(q);
+    return drawable('quest', key, rectAt(cx + jx, cy + jy, QUEST_SIZE), q.id, { questId: q.id });
   });
 }
 
+/** The drawn hero label: the name before " the ", or the whole label if there is none. */
+function heroLabelText(label) {
+  const cut = label.indexOf(' the ');
+  return cut > 0 ? label.slice(0, cut) : label;
+}
+
+/** Label box width: room for every glyph at the label size, never narrower than the sprite. */
+const heroLabelWidth = (text) => Math.max(HERO_SIZE.w, Math.ceil(HERO_LABEL.charWidth * HERO_LABEL.size * text.length));
+
+/**
+ * The logical-unit box a hero's label is drawn into, from its layout target (not a walk
+ * position): centred under the sprite. Null for anything that is not a hero drawable.
+ * @param {object} d a drawable from `layout`
+ * @returns {Readonly<{ x: number, y: number, w: number, h: number, text: string }>|null}
+ */
+export function heroLabelBox(d) {
+  if (!isObject(d) || d.kind !== 'hero' || typeof d.label !== 'string') return null;
+  if (![d.x, d.y, d.w, d.h].every(Number.isFinite)) return null;
+  const text = heroLabelText(d.label);
+  const w = heroLabelWidth(text);
+  return Object.freeze({ x: d.x + d.w / 2 - w / 2, y: d.y + d.h + HERO_LABEL.gap, w, h: HERO_LABEL.size, text });
+}
+
+/** Shift that moves the span [low, high] inside [0, max], so no rect in it needs clamping. */
+const shiftInto = (low, high, max) => (low < 0 ? -low : high > max ? max - high : 0);
+
+/**
+ * Centres for one location's heroes: balanced rows of at most HERO_GRID.maxCols, a cell per
+ * hero sized for its sprite and label plus the drift on both sides, and the whole cluster
+ * shifted (never squeezed) to stay inside the scene.
+ */
+function heroCluster(group, loc) {
+  const count = group.length;
+  const cols = Math.ceil(count / Math.ceil(count / HERO_GRID.maxCols));
+  const cellW = Math.max(...group.map((h) => heroLabelWidth(heroLabelText(h.label))));
+  const cellH = HERO_SIZE.h + HERO_LABEL.gap + HERO_LABEL.size;
+  const grid = { cols, dx: cellW + HERO_GRID.spacing, dy: cellH + HERO_GRID.spacing };
+  const offsets = group.map((_, i) => gridOffset(i, count, grid));
+  const xs = offsets.map(([ox]) => loc.x + ox);
+  const ys = offsets.map(([, oy]) => loc.y + HERO_GRID.baseDy + oy);
+  const shiftX = shiftInto(Math.min(...xs) - cellW / 2 - DRIFT, Math.max(...xs) + cellW / 2 + DRIFT, SCENE_W);
+  const top = Math.min(...ys) - HERO_SIZE.h / 2 - DRIFT;
+  const bottom = Math.max(...ys) + HERO_SIZE.h / 2 + HERO_LABEL.gap + HERO_LABEL.size + DRIFT;
+  const shiftY = shiftInto(top, bottom, SCENE_H);
+  return group.map((h, i) => ({ h, cx: xs[i] + shiftX, cy: ys[i] + shiftY }));
+}
+
 function heroDrawables(heroes, seed) {
-  const centres = clusterCentres(heroes, (h) => h.location, HERO_GRID);
-  return heroes.map((h, i) => {
+  const labelled = heroes.map((h) => ({ ...h, label: `${h.name} the ${h.cls}` }));
+  const groups = new Map();
+  for (const h of labelled) groups.set(h.location, [...(groups.get(h.location) ?? []), h]);
+  const centreOf = new Map([...groups].flatMap(([id, group]) => heroCluster(group, locationOf(id)).map((c) => [c.h, c])));
+  return labelled.map((h) => {
     const key = `hero:${h.role}`;
     const [jx, jy] = jitterOf(seed, key);
-    const rect = rectAt(centres[i].cx + jx, centres[i].cy + jy, HERO_SIZE);
-    return drawable('hero', key, rect, `${h.name} the ${h.cls}`, { questId: h.questId ?? null, role: h.role });
+    const { cx, cy } = centreOf.get(h);
+    return drawable('hero', key, rectAt(cx + jx, cy + jy, HERO_SIZE), h.label, { questId: h.questId ?? null, role: h.role });
   });
 }
 
@@ -289,15 +360,132 @@ function placeholder(ctx, x, y, w, h, palette) {
   ctx.strokeRect(x, y, w, h);
 }
 
+// ----- drawn fallbacks for sprites upstream has no art for (`{ file: null }`) -----
+
+const PLACE_LABEL_ROOM = 8; // logical units kept free under a drawn place for its label
+
+/** Town gate: a stone arch with a dark opening. */
+function drawArch(ctx, x, y, w, h, palette) {
+  const cx = x + w / 2;
+  const base = y + h - PLACE_LABEL_ROOM;
+  const outer = Math.min(w / 2 - 6, (base - y) / 2);
+  const inner = outer * 0.55;
+  const springY = base - outer;
+  ctx.fillStyle = STONE;
+  ctx.beginPath();
+  ctx.moveTo(cx - outer, base);
+  ctx.lineTo(cx - outer, springY);
+  ctx.arc(cx, springY, outer, Math.PI, 0);
+  ctx.lineTo(cx + outer, base);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = palette.bg;
+  ctx.beginPath();
+  ctx.moveTo(cx - inner, base);
+  ctx.lineTo(cx - inner, springY);
+  ctx.arc(cx, springY, inner, Math.PI, 0);
+  ctx.lineTo(cx + inner, base);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = STONE_DARK;
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.moveTo(cx - outer, base);
+  ctx.lineTo(cx - outer, springY);
+  ctx.arc(cx, springY, outer, Math.PI, 0);
+  ctx.lineTo(cx + outer, base);
+  ctx.stroke();
+}
+
+/** Expedition camp: a canvas tent with a dark door flap and a pole. */
+function drawTent(ctx, x, y, w, h) {
+  const cx = x + w / 2;
+  const base = y + h - PLACE_LABEL_ROOM;
+  const top = y + 3;
+  const half = Math.min(w / 2 - 4, (base - top) * 0.8);
+  ctx.fillStyle = TENT;
+  ctx.beginPath();
+  ctx.moveTo(cx, top);
+  ctx.lineTo(cx + half, base);
+  ctx.lineTo(cx - half, base);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = TENT_DARK;
+  ctx.beginPath();
+  ctx.moveTo(cx, top + (base - top) * 0.4);
+  ctx.lineTo(cx + half * 0.3, base);
+  ctx.lineTo(cx - half * 0.3, base);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = TENT_DARK;
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.moveTo(cx, top - 2);
+  ctx.lineTo(cx, top + 1);
+  ctx.stroke();
+}
+
+/** Wax seal: a deep red disc with a lighter rim. */
+function drawSeal(ctx, x, y, w, h) {
+  const r = Math.min(w, h) / 2;
+  ctx.fillStyle = WAX_RED;
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = RED;
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y + h / 2, r * 0.6, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+/** Sleep: a small bubble with staggered z glyphs rising up and to the right. */
+function drawZzz(ctx, x, y, w, h, palette) {
+  ctx.fillStyle = palette.panel;
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y + h / 2, Math.min(w, h) / 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = palette.text;
+  [['z', 0.25, 0.7, 3], ['z', 0.5, 0.5, 3.5], ['Z', 0.75, 0.3, 4]].forEach(([glyph, fx, fy, size]) => {
+    ctx.font = `${size}px ${FONT}`;
+    ctx.fillText(glyph, x + w * fx, y + h * fy);
+  });
+}
+
+const FALLBACK_SHAPES = Object.freeze({
+  'place:gate': drawArch,
+  'place:camp': drawTent,
+  'prop:wax-seal': drawSeal,
+  'prop:zzz': drawZzz,
+});
+
+/** The drawn shape for a sprite key that has no file, or null (then a labelled placeholder box). */
+function fallbackShapeOf(spriteKey) {
+  if (spriteKey === null || SPRITES[spriteKey]?.file !== null) return null;
+  return Object.hasOwn(FALLBACK_SHAPES, spriteKey) ? FALLBACK_SHAPES[spriteKey] : null;
+}
+
 function drawPlace(ctx, d, images, palette) {
   if (drawSprite(ctx, images, d.key, d.x, d.y, d.w, d.h)) return;
+  const shape = fallbackShapeOf(d.key);
+  if (shape) {
+    shape(ctx, d.x, d.y, d.w, d.h, palette);
+    label(ctx, d.label, d.x + d.w / 2, d.y + d.h - PLACE_LABEL_ROOM / 2, { size: 6, colour: palette.text, maxWidth: d.w - 2, baseline: 'middle' });
+    return;
+  }
   placeholder(ctx, d.x, d.y, d.w, d.h, palette);
   label(ctx, d.label, d.x + d.w / 2, d.y + d.h / 2, { size: 6, colour: palette.text, maxWidth: d.w - 2, baseline: 'middle' });
 }
 
 function drawHero(ctx, d, images, palette, x, y) {
   if (!drawSprite(ctx, images, d.key, x, y, d.w, d.h)) placeholder(ctx, x, y, d.w, d.h, palette);
-  label(ctx, d.label, x + d.w / 2, y + d.h + 1, { size: 4, colour: palette.text, maxWidth: 44 });
+  const box = heroLabelBox(d);
+  if (!box) return;
+  // The box is at the layout target; a walking hero carries it along by the same offset.
+  const left = box.x + (x - d.x);
+  label(ctx, box.text, left + box.w / 2, box.y + (y - d.y), { size: box.h, colour: palette.text, maxWidth: box.w });
 }
 
 function drawQuest(ctx, d, palette) {
@@ -325,7 +513,7 @@ function drawMark(ctx, d, images, palette, x, y, blinkOn) {
   if (prefix === 'alert' && !blinkOn) return;
   const spriteKey = MARK_SPRITES[prefix] ?? null;
   if (prefix === 'torn') drawTorn(ctx, x, y, d.w, d.h);
-  else if (!drawSprite(ctx, images, spriteKey, x, y, d.w, d.h)) placeholder(ctx, x, y, d.w, d.h, palette);
+  else if (!drawSprite(ctx, images, spriteKey, x, y, d.w, d.h)) (fallbackShapeOf(spriteKey) ?? placeholder)(ctx, x, y, d.w, d.h, palette);
   const colour = prefix === 'flag' ? (FLAG_COLOURS[d.label] ?? FLAG_COLOURS.pending)
     : prefix === 'alert' || prefix === 'torn' ? RED : palette.text;
   label(ctx, d.label, x + d.w / 2, y + d.h + 0.5, { size: prefix === 'alert' ? 6 : 4, colour, maxWidth: 30 });
@@ -556,13 +744,18 @@ function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
     }
   }
 
-  /** The clickable drawable under a mouse event (CSS pixels mapped to logical units), or null. */
-  function jobAt(event) {
+  /** The hero or quest under a mouse event (CSS pixels mapped to logical units), or null. */
+  function hitAt(event) {
     const rect = canvas.getBoundingClientRect();
     if (!(rect.width > 0 && rect.height > 0)) return null;
     const x = ((event.clientX - rect.left) * SCENE_W) / rect.width;
     const y = ((event.clientY - rect.top) * SCENE_H) / rect.height;
-    const hit = hitTest(drawables, x, y);
+    return hitTest(drawables, x, y);
+  }
+
+  /** The clickable drawable (one with a job) under a mouse event, or null. */
+  function jobAt(event) {
+    const hit = hitAt(event);
     return hit && hit.questId !== null ? hit : null;
   }
 
@@ -577,10 +770,14 @@ function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
 
   function onMouseMove(event) {
     try {
-      const cursor = jobAt(event) ? 'pointer' : '';
+      const hit = hitAt(event);
+      const cursor = hit && hit.questId !== null ? 'pointer' : '';
       if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+      // The full "<name> the <cls>" for any hero, with or without a quest. Plain text only.
+      const title = hit && hit.kind === 'hero' ? hit.label : '';
+      if (canvas.title !== title) canvas.title = title;
     } catch {
-      // keep the current cursor
+      // keep the current cursor and title
     }
   }
 

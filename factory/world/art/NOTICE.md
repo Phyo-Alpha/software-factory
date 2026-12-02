@@ -39,6 +39,8 @@ No fonts were copied, so no SIL Open Font License files are needed.
 | `place-castle.png` | `monde/avant-townhall-jour.png` |
 | `place-tavern.png` | `monde/avant-tavern-jour.png` |
 | `place-campfire.png` | `monde/avant-campfire-jour.png` |
+| `place-scriptorium.png` | `monde/avant-temple-jour.png` |
+| `place-studio.png` | `monde/avant-barn-jour.png` |
 | `prop-flag.png` | `ui/banniere-3-tour.png` |
 | `prop-banner.png` | `ui/banniere-0-etoile.png` |
 | `prop-training-dummy.png` | `creatures/mannequin/pret.png` |
