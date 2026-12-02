@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { ROLES, LOCATIONS, deriveWorld } from '../factory/world/model.mjs';
 import { SPRITES } from '../factory/world/sprites.mjs';
 import {
-  layout, hitTest, mountWorld, drawScene, sceneParams, initialAnimations, heroLabelBox, WALK_MS,
+  layout, hitTest, mountWorld, drawScene, sceneParams, initialAnimations, heroLabelBox, questIdText, WALK_MS,
 } from '../factory/world/view.mjs';
 
 const DASHBOARD_HTML = new URL('../factory/dashboard.html', import.meta.url);
@@ -387,13 +387,14 @@ describe('AC6 drawScene', () => {
     const boxedPlaces = places.filter((d) => SPRITES[d.key].file !== null);
     assert.ok(callsOf(calls, 'strokeRect').length >= boxedPlaces.length + heroes.length);
     const texts = textsOf(calls);
-    const drawnText = (d) => (d.kind === 'hero' ? heroLabelBox(d).text : d.label);
+    // Job 016 round 2: heroes show the name, quests a short id, and the wax seal has no text.
+    const drawnText = (d) => (d.kind === 'hero' ? heroLabelBox(d).text : d.kind === 'quest' ? questIdText(d.label) : d.label);
     for (const d of [...places, ...heroes]) assert.ok(texts.includes(drawnText(d)), `missing ${drawnText(d)}`);
-    for (const d of drawables.filter((x) => x.kind !== 'place')) assert.ok(texts.includes(drawnText(d)), `missing ${d.key}`);
+    for (const d of drawables.filter((x) => x.kind !== 'place' && !x.key.startsWith('seal:'))) assert.ok(texts.includes(drawnText(d)), `missing ${d.key}`);
     assert.ok(texts.includes('round 2'));
     assert.ok(texts.includes('!'));
     assert.ok(texts.includes('torn'));
-    assert.ok(texts.includes('seal'));
+    assert.ok(!texts.includes('seal'), 'the wax seal is a red disc without a text label');
     assert.ok(texts.includes('zzz'));
     assert.ok(texts.includes('idle 30m'));
     assert.ok(texts.includes(EMPTY_TEXT) === false);
@@ -894,7 +895,7 @@ describe('job 016 AC1 hero labels and sprites never overlap', () => {
       assert.equal(dom.canvas.title, hero.label, hero.key);
     }
     move(centre(byKey(drawables, 'quest:a')));
-    assert.equal(dom.canvas.title, '', 'a quest is not a hero');
+    assert.equal(dom.canvas.title, 'a', 'round 2 (human rework item 3): a quest shows its full id');
     move(centre(byKey(drawables, 'hero:planner')));
     move({ x: 0.5, y: 0.5 });
     assert.equal(dom.canvas.title, '', 'empty ground');
@@ -1000,5 +1001,109 @@ describe('job 016 AC5 drawn fallbacks replace the grey boxes', () => {
     const calls = drawOnly(d);
     assert.equal(callsOf(calls, 'strokeRect').length, 1);
     assert.ok(textsOf(calls).includes(d.label));
+  });
+});
+
+// ---------- job 016 round 2: human rework after seeing it rendered ----------
+
+describe('job 016 round 2 human rework', () => {
+  const REAL_IDS = ['012-world-canvas-village', '016-uncrowd-world-village', '003-x'];
+  const realMerged = REAL_IDS.map((id) => job(id, 'merged'));
+  const ROUND2_FIXTURES = [
+    ...FIXTURES_AC2,
+    { name: 'real ids at night', world: worldOf(realMerged, NIGHT), now: NIGHT },
+    { name: 'intake at the gate by day', world: worldOf([job('001-in', 'intake'), ...realMerged], DAY), now: DAY },
+    { name: 'busy board', world: worldOf([
+      job('001-build', 'build'), job('002-review', 'review'), job('003-human', 'needs-human'),
+      job('004-merged', 'merged'), job('005-rejected', 'rejected'), job('006-intake', 'intake'),
+    ], DAY), now: DAY },
+  ];
+
+  test('item 1+4: no hero sprite or label is drawn over any building (tavern, campfire, gate arch included)', () => {
+    eachScene(ROUND2_FIXTURES, (drawables, name) => {
+      const places = ofKind(drawables, 'place');
+      for (const h of ofKind(drawables, 'hero')) {
+        for (const p of places) {
+          assert.ok(!overlaps(h, p), `${name}: ${h.key} ${fmt(h)} over ${p.key} ${fmt(p)}`);
+          assert.ok(!overlaps(heroLabelBox(h), p), `${name}: ${h.key} label over ${p.key}`);
+        }
+      }
+    });
+  });
+
+  test('item 1: heroes still never overlap each other and stay near their place', () => {
+    eachScene(ROUND2_FIXTURES, (drawables, name, f) => {
+      const heroes = ofKind(drawables, 'hero');
+      for (const a of heroes) {
+        assert.ok(inScene(a) && inScene(heroLabelBox(a)), `${name}: ${a.key} outside`);
+        for (const b of heroes) {
+          if (a === b) continue;
+          assert.ok(!overlaps(a, b) && !overlaps(heroLabelBox(a), heroLabelBox(b)) && !overlaps(heroLabelBox(a), b),
+            `${name}: ${a.key} and ${b.key}`);
+        }
+      }
+      for (const hero of f.world.heroes) {
+        assertNear(byKey(drawables, `hero:${hero.role}`), hero.location, `${name}: ${hero.role}`, CROWD_NEAR);
+      }
+    });
+  });
+
+  test('item 1: quest cards, their id strips and marks are not covered by heroes', () => {
+    eachScene(ROUND2_FIXTURES, (drawables, name) => {
+      const heroes = ofKind(drawables, 'hero');
+      for (const q of ofKind(drawables, 'quest')) {
+        const foot = footprint(drawables, q);
+        for (const h of heroes) {
+          assert.ok(!overlaps(foot, h) && !overlaps(foot, heroLabelBox(h)), `${name}: ${h.key} over ${q.key}`);
+        }
+      }
+    });
+  });
+
+  test('item 2: the wax seal is drawn as a red disc with no "seal" text', () => {
+    const drawables = scene([job('004-merged', 'merged')]);
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, [byKey(drawables, 'seal:004-merged')], new Map());
+    assert.ok(!textsOf(calls).includes('seal'));
+    assert.ok(callsOf(calls, 'arc').length >= 1);
+    const ready = { complete: true, naturalWidth: 10 };
+    const withImage = fakeCtx();
+    drawScene(withImage.ctx, [byKey(drawables, 'seal:004-merged')], new Map([['prop:wax-seal', ready]]));
+    assert.ok(!textsOf(withImage.calls).includes('seal'));
+  });
+
+  test('item 3: questIdText keeps the job number, or a short prefix when there is none', () => {
+    assert.equal(questIdText('012-world-canvas-village'), '012');
+    assert.equal(questIdText('016-uncrowd-world-village'), '016');
+    assert.equal(questIdText('7'), '7');
+    assert.equal(questIdText('m03'), 'm03');
+    assert.equal(questIdText('fix-login-bug'), 'fix-');
+    assert.equal(questIdText(''), '');
+    assert.ok(questIdText('x'.repeat(200)).length <= 4);
+  });
+
+  test('item 3: quest cards draw only the short id, never the full id', () => {
+    const drawables = layout(worldOf(realMerged, NIGHT), { now: NIGHT, seed: 7 });
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, drawables, new Map());
+    const texts = textsOf(calls);
+    for (const id of REAL_IDS) {
+      assert.ok(texts.includes(questIdText(id)), `short id for ${id}`);
+      assert.ok(!texts.includes(id), `full id ${id} is drawn`);
+    }
+  });
+
+  test('item 3: hovering a quest shows its full id as the canvas title', () => {
+    const dom = fakeDom({ stored: { 'factory.animations': 'off' } });
+    const world = mountWorld(dom.root, { seed: 9, now: DAY });
+    const jobs = [job('016-uncrowd-world-village', 'merged')];
+    world.update({ jobs });
+    const q = byKey(layout(worldOf(jobs), { seed: 9 }), 'quest:016-uncrowd-world-village');
+    const c = centre(q);
+    dom.fire(dom.buckets.canvas, 'mousemove', { clientX: 10 + c.x * 2, clientY: 20 + c.y * 2 });
+    assert.equal(dom.canvas.title, '016-uncrowd-world-village');
+    assert.equal(dom.canvas.style.cursor, 'pointer');
+    dom.fire(dom.buckets.canvas, 'mousemove', { clientX: 11, clientY: 21 });
+    assert.equal(dom.canvas.title, '');
   });
 });
