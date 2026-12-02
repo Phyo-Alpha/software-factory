@@ -25,7 +25,7 @@ export const LOCATIONS = Object.freeze({
   studio: place('Studio', 160, 185),
   library: place('Library', 100, 145),
   castle: place('Castle', 240, 35),
-  tavern: place('Tavern', 180, 230),
+  tavern: place('Tavern', 70, 205),
   campfire: place('Campfire', 300, 245),
 });
 

@@ -390,10 +390,10 @@ describe('AC6 drawScene', () => {
     // Job 016 round 2: heroes show the name, quests a short id, and the wax seal has no text.
     const drawnText = (d) => (d.kind === 'hero' ? heroLabelBox(d).text : d.kind === 'quest' ? questIdText(d.label) : d.label);
     for (const d of [...places, ...heroes]) assert.ok(texts.includes(drawnText(d)), `missing ${drawnText(d)}`);
-    for (const d of drawables.filter((x) => x.kind !== 'place' && !x.key.startsWith('seal:'))) assert.ok(texts.includes(drawnText(d)), `missing ${d.key}`);
+    for (const d of drawables.filter((x) => x.kind !== 'place' && !/^(seal|torn):/.test(x.key))) assert.ok(texts.includes(drawnText(d)), `missing ${d.key}`);
     assert.ok(texts.includes('round 2'));
     assert.ok(texts.includes('!'));
-    assert.ok(texts.includes('torn'));
+    assert.ok(!texts.includes('torn'), 'the torn mark is a red X without a text label (it hid the quest id)');
     assert.ok(!texts.includes('seal'), 'the wax seal is a red disc without a text label');
     assert.ok(texts.includes('zzz'));
     assert.ok(texts.includes('idle 30m'));
@@ -1070,6 +1070,39 @@ describe('job 016 round 2 human rework', () => {
     const withImage = fakeCtx();
     drawScene(withImage.ctx, [byKey(drawables, 'seal:004-merged')], new Map([['prop:wax-seal', ready]]));
     assert.ok(!textsOf(withImage.calls).includes('seal'));
+  });
+
+  test('item 3: the rejected quest keeps its red X but no "torn" text over its short id', () => {
+    const drawables = scene([job('003-x', 'rejected')]);
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, drawables.filter((d) => d.questId === '003-x'), new Map());
+    const texts = textsOf(calls);
+    assert.ok(!texts.includes('torn'));
+    assert.ok(texts.includes('003'));
+    assert.ok(callsOf(calls, 'stroke').length >= 1, 'the red X is still drawn');
+  });
+
+  test('item 3: the wax seal sits on the card edge, clear of the id text strip', () => {
+    eachScene(ROUND2_FIXTURES, (drawables, name) => {
+      for (const q of ofKind(drawables, 'quest')) {
+        const seal = byKey(drawables, `seal:${q.questId}`);
+        if (!seal) continue;
+        const strip = { x: q.x + q.w / 2 - 7, y: q.y + q.h, w: 14, h: 4 };
+        assert.ok(!overlaps(seal, strip), `${name}: seal ${fmt(seal)} covers the id of ${q.key}`);
+        assert.ok(overlaps(seal, q), `${name}: seal ${q.questId} is pressed onto its card`);
+      }
+    });
+  });
+
+  test('item 3: the short id gets a dark backing strip so it reads over building art', () => {
+    const drawables = scene([job('015-x', 'needs-human')]);
+    const q = byKey(drawables, 'quest:015-x');
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, [q], new Map());
+    const backing = callsOf(calls, 'fillRect').filter((c) => c[2] >= q.y + q.h - 1e-9 && c[3] > 0 && c[4] > 0);
+    assert.equal(backing.length, 1, 'one backing rect under the card');
+    const at = calls.indexOf(backing[0]);
+    assert.ok(calls.findIndex((c, i) => i > at && c[0] === 'fillText' && c[1] === '015') > at, 'text drawn on top of it');
   });
 
   test('item 3: questIdText keeps the job number, or a short prefix when there is none', () => {

@@ -32,8 +32,12 @@ const JITTER = 3; // logical units of seeded wobble inside a cluster
 const DRIFT = JITTER / 2 + 0.5;
 // Hero labels: the name only, in a box under the sprite (the full "<name> the <cls>" is the hover title).
 const HERO_LABEL = Object.freeze({ size: 4, gap: 1, charWidth: 0.55 });
-// Hero clusters: balanced rows of at most maxCols, spaced so no sprite or label can touch a neighbour.
-const HERO_GRID = Object.freeze({ maxCols: 6, baseDy: 8, spacing: 2 * DRIFT + 1 });
+// Heroes stand on free ground near their place: the nearest spot (to just in front of it) on a
+// `step` lattice within `reach` of the place that touches no building, quest card or other hero.
+// reach + DRIFT stays under the 80-unit bound the tests hold heroes to.
+const HERO_SPOTS = Object.freeze({ step: 2, reach: 76, frontDy: 8 });
+// The id strip under a quest card (short id text) that heroes must keep clear.
+const QUEST_ID_STRIP = Object.freeze({ w: 14, h: 4 });
 
 const REVIEW_KEYS = ['security', 'ux', 'ui', 'code'];
 const HOME_OF = new Map(ROLES.map((r) => [r.role, r.home]));
@@ -126,6 +130,20 @@ function visibleQuests(quests) {
 }
 
 /** Merged quests get their own unjittered row (board order); the rest keep the jittered grid. */
+const QUEST_ID_TEXT_MAX = 4;
+
+/**
+ * The short id drawn under a quest card: the leading job number ("012" for
+ * "012-world-canvas-village"), else the first few characters. The full id is the hover title.
+ * @param {string} id
+ * @returns {string}
+ */
+export function questIdText(id) {
+  const text = typeof id === 'string' ? id : '';
+  const number = /^\d+/.exec(text);
+  return (number ? number[0] : text).slice(0, QUEST_ID_TEXT_MAX);
+}
+
 function questDrawables(quests, seed) {
   const isMerged = (q) => q.stage === 'merged';
   const merged = quests.filter(isMerged);
@@ -165,40 +183,59 @@ export function heroLabelBox(d) {
   return Object.freeze({ x: d.x + d.w / 2 - w / 2, y: d.y + d.h + HERO_LABEL.gap, w, h: HERO_LABEL.size, text });
 }
 
-/** Shift that moves the span [low, high] inside [0, max], so no rect in it needs clamping. */
-const shiftInto = (low, high, max) => (low < 0 ? -low : high > max ? max - high : 0);
+const overlapsRect = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const insideScene = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= SCENE_W && r.y + r.h <= SCENE_H;
 
-/**
- * Centres for one location's heroes: balanced rows of at most HERO_GRID.maxCols, a cell per
- * hero sized for its sprite and label plus the drift on both sides, and the whole cluster
- * shifted (never squeezed) to stay inside the scene.
- */
-function heroCluster(group, loc) {
-  const count = group.length;
-  const cols = Math.ceil(count / Math.ceil(count / HERO_GRID.maxCols));
-  const cellW = Math.max(...group.map((h) => heroLabelWidth(heroLabelText(h.label))));
-  const cellH = HERO_SIZE.h + HERO_LABEL.gap + HERO_LABEL.size;
-  const grid = { cols, dx: cellW + HERO_GRID.spacing, dy: cellH + HERO_GRID.spacing };
-  const offsets = group.map((_, i) => gridOffset(i, count, grid));
-  const xs = offsets.map(([ox]) => loc.x + ox);
-  const ys = offsets.map(([, oy]) => loc.y + HERO_GRID.baseDy + oy);
-  const shiftX = shiftInto(Math.min(...xs) - cellW / 2 - DRIFT, Math.max(...xs) + cellW / 2 + DRIFT, SCENE_W);
-  const top = Math.min(...ys) - HERO_SIZE.h / 2 - DRIFT;
-  const bottom = Math.max(...ys) + HERO_SIZE.h / 2 + HERO_LABEL.gap + HERO_LABEL.size + DRIFT;
-  const shiftY = shiftInto(top, bottom, SCENE_H);
-  return group.map((h, i) => ({ h, cx: xs[i] + shiftX, cy: ys[i] + shiftY }));
+/** Everything a hero centred on (cx, cy) may cover, sprite and label, wherever its jitter lands. */
+function heroCell(cx, cy, labelW) {
+  const w = labelW + 2 * DRIFT;
+  return { x: cx - w / 2, y: cy - HERO_SIZE.h / 2 - DRIFT, w, h: HERO_SIZE.h + HERO_LABEL.gap + HERO_LABEL.size + 2 * DRIFT };
 }
 
-function heroDrawables(heroes, seed) {
-  const labelled = heroes.map((h) => ({ ...h, label: `${h.name} the ${h.cls}` }));
-  const groups = new Map();
-  for (const h of labelled) groups.set(h.location, [...(groups.get(h.location) ?? []), h]);
-  const centreOf = new Map([...groups].flatMap(([id, group]) => heroCluster(group, locationOf(id)).map((c) => [c.h, c])));
-  return labelled.map((h) => {
+const spotCache = new Map();
+
+/** Candidate hero centres within reach of a place, nearest to the spot just in front of it first. */
+function spotsNear(loc) {
+  const cacheKey = `${loc.x},${loc.y}`;
+  if (!spotCache.has(cacheKey)) {
+    const { step, reach, frontDy } = HERO_SPOTS;
+    const spots = [];
+    for (let dy = -reach; dy <= reach; dy += step) {
+      for (let dx = -reach; dx <= reach; dx += step) {
+        if (Math.hypot(dx, dy) <= reach) spots.push({ cx: loc.x + dx, cy: loc.y + dy, rank: Math.hypot(dx, dy - frontDy) });
+      }
+    }
+    spots.sort((a, b) => a.rank - b.rank || a.cy - b.cy || a.cx - b.cx);
+    spotCache.set(cacheKey, Object.freeze(spots));
+  }
+  return spotCache.get(cacheKey);
+}
+
+/** Quest cards with their id strips, so heroes never stand on them. */
+const questFootprints = (questDs) => questDs.flatMap((q) => [
+  q, { x: q.x + q.w / 2 - QUEST_ID_STRIP.w / 2, y: q.y + q.h, w: QUEST_ID_STRIP.w, h: QUEST_ID_STRIP.h },
+]);
+
+/**
+ * Places each hero, in board order, on the nearest free spot near its location: clear of every
+ * `obstacle` rect (buildings, quest cards, marks) and of the heroes placed before it. A hero with
+ * no free spot in reach falls back to the front of its place.
+ */
+function heroDrawables(heroes, seed, obstacles) {
+  const taken = [...obstacles]; // grows as heroes are placed (local to this layout)
+  return heroes.map((h) => {
+    const label = `${h.name} the ${h.cls}`;
+    const labelW = heroLabelWidth(heroLabelText(label));
+    const loc = locationOf(h.location);
+    const fits = ({ cx, cy }) => {
+      const cell = heroCell(cx, cy, labelW);
+      return insideScene(cell) && !taken.some((o) => overlapsRect(cell, o));
+    };
+    const spot = spotsNear(loc).find(fits) ?? { cx: loc.x, cy: loc.y + HERO_SPOTS.frontDy };
+    taken.push(heroCell(spot.cx, spot.cy, labelW));
     const key = `hero:${h.role}`;
     const [jx, jy] = jitterOf(seed, key);
-    const { cx, cy } = centreOf.get(h);
-    return drawable('hero', key, rectAt(cx + jx, cy + jy, HERO_SIZE), h.label, { questId: h.questId ?? null, role: h.role });
+    return drawable('hero', key, rectAt(spot.cx + jx, spot.cy + jy, HERO_SIZE), label, { questId: h.questId ?? null, role: h.role });
   });
 }
 
@@ -227,7 +264,8 @@ function outcomeMarks(quests, questRects) {
     const r = questRects.get(q.id);
     const at = (dx, dy, size) => rectAt(r.x + r.w / 2 + dx, r.y + r.h / 2 + dy, size);
     if (q.stage === 'needs-human') marks.push(drawable('mark', `alert:${q.id}`, at(9, -6, { w: 6, h: 10 }), '!', { questId: q.id }));
-    if (q.stage === 'merged') marks.push(drawable('mark', `seal:${q.id}`, at(5, 4, { w: 6, h: 6 }), 'seal', { questId: q.id }));
+    // Pressed onto the card's right edge, above the id text strip.
+    if (q.stage === 'merged') marks.push(drawable('mark', `seal:${q.id}`, at(6, -1, { w: 6, h: 6 }), 'seal', { questId: q.id }));
     if (q.stage === 'rejected') marks.push(drawable('mark', `torn:${q.id}`, at(0, 0, { w: 8, h: 8 }), 'torn', { questId: q.id }));
   }
   return marks;
@@ -260,8 +298,12 @@ export function layout(world, { seed } = {}) {
 
   const places = Object.entries(LOCATIONS).map(([id, loc]) => drawable('place', `place:${id}`, rectAt(loc.x, loc.y, PLACE_SIZE), loc.label));
   const questDs = questDrawables(quests, sceneSeed);
-  const heroDs = heroDrawables(heroes, sceneSeed);
   const questRects = new Map(questDs.map((d) => [d.questId, d]));
+  const banners = roundBanners(quests, questRects);
+  const flags = reviewFlags(heroes, allQuests);
+  const outcomes = outcomeMarks(quests, questRects);
+  // Heroes are placed last among these, around (never on) buildings, quest cards and marks.
+  const heroDs = heroDrawables(heroes, sceneSeed, [...places, ...questFootprints(questDs), ...banners, ...flags, ...outcomes]);
   const heroRects = new Map(heroDs.map((d) => [d.role, d]));
   const empty = allQuests.length === 0
     ? [drawable('text', 'empty', rectAt(LOCATIONS.square.x, LOCATIONS.square.y, { w: 240, h: 10 }), EMPTY_TEXT)]
@@ -270,9 +312,9 @@ export function layout(world, { seed } = {}) {
   return Object.freeze([
     ...places,
     ...questDs,
-    ...roundBanners(quests, questRects),
-    ...reviewFlags(heroes, allQuests),
-    ...outcomeMarks(quests, questRects),
+    ...banners,
+    ...flags,
+    ...outcomes,
     ...heroDs,
     ...sleepMarks(heroes, heroRects),
     ...empty,
@@ -364,6 +406,15 @@ function placeholder(ctx, x, y, w, h, palette) {
 
 const PLACE_LABEL_ROOM = 8; // logical units kept free under a drawn place for its label
 
+/** A round-topped arch outline of radius r, standing on `base` and springing at `springY`. */
+function archPath(ctx, cx, base, springY, r) {
+  ctx.beginPath();
+  ctx.moveTo(cx - r, base);
+  ctx.lineTo(cx - r, springY);
+  ctx.arc(cx, springY, r, Math.PI, 0);
+  ctx.lineTo(cx + r, base);
+}
+
 /** Town gate: a stone arch with a dark opening. */
 function drawArch(ctx, x, y, w, h, palette) {
   const cx = x + w / 2;
@@ -372,28 +423,14 @@ function drawArch(ctx, x, y, w, h, palette) {
   const inner = outer * 0.55;
   const springY = base - outer;
   ctx.fillStyle = STONE;
-  ctx.beginPath();
-  ctx.moveTo(cx - outer, base);
-  ctx.lineTo(cx - outer, springY);
-  ctx.arc(cx, springY, outer, Math.PI, 0);
-  ctx.lineTo(cx + outer, base);
-  ctx.closePath();
+  archPath(ctx, cx, base, springY, outer);
   ctx.fill();
   ctx.fillStyle = palette.bg;
-  ctx.beginPath();
-  ctx.moveTo(cx - inner, base);
-  ctx.lineTo(cx - inner, springY);
-  ctx.arc(cx, springY, inner, Math.PI, 0);
-  ctx.lineTo(cx + inner, base);
-  ctx.closePath();
+  archPath(ctx, cx, base, springY, inner);
   ctx.fill();
   ctx.strokeStyle = STONE_DARK;
   ctx.lineWidth = 0.75;
-  ctx.beginPath();
-  ctx.moveTo(cx - outer, base);
-  ctx.lineTo(cx - outer, springY);
-  ctx.arc(cx, springY, outer, Math.PI, 0);
-  ctx.lineTo(cx + outer, base);
+  archPath(ctx, cx, base, springY, outer);
   ctx.stroke();
 }
 
@@ -494,7 +531,11 @@ function drawQuest(ctx, d, palette) {
   ctx.strokeStyle = palette.bg;
   ctx.lineWidth = 0.5;
   ctx.strokeRect(d.x, d.y, d.w, d.h);
-  label(ctx, d.label, d.x + d.w / 2, d.y + d.h + 0.5, { size: 3.5, colour: palette.text, maxWidth: 14 });
+  // Short id only (the job number) on a dark strip, so it reads over building art; the full id
+  // is the hover title.
+  ctx.fillStyle = palette.bg;
+  ctx.fillRect(d.x + d.w / 2 - QUEST_ID_STRIP.w / 2, d.y + d.h, QUEST_ID_STRIP.w, QUEST_ID_STRIP.h);
+  label(ctx, questIdText(d.label), d.x + d.w / 2, d.y + d.h + 0.25, { size: 3.5, colour: palette.text, maxWidth: QUEST_ID_STRIP.w });
 }
 
 function drawTorn(ctx, x, y, w, h) {
@@ -512,10 +553,18 @@ function drawMark(ctx, d, images, palette, x, y, blinkOn) {
   const prefix = d.key.slice(0, d.key.indexOf(':'));
   if (prefix === 'alert' && !blinkOn) return;
   const spriteKey = MARK_SPRITES[prefix] ?? null;
-  if (prefix === 'torn') drawTorn(ctx, x, y, d.w, d.h);
-  else if (!drawSprite(ctx, images, spriteKey, x, y, d.w, d.h)) (fallbackShapeOf(spriteKey) ?? placeholder)(ctx, x, y, d.w, d.h, palette);
+  if (prefix === 'torn') {
+    drawTorn(ctx, x, y, d.w, d.h);
+  } else if (!drawSprite(ctx, images, spriteKey, x, y, d.w, d.h)) {
+    const shape = fallbackShapeOf(spriteKey);
+    if (shape) shape(ctx, x, y, d.w, d.h, palette);
+    else placeholder(ctx, x, y, d.w, d.h, palette);
+  }
+  // The red wax disc and the red X speak for themselves; their "seal" / "torn" labels sat on
+  // top of the quest's id text.
+  if (prefix === 'seal' || prefix === 'torn') return;
   const colour = prefix === 'flag' ? (FLAG_COLOURS[d.label] ?? FLAG_COLOURS.pending)
-    : prefix === 'alert' || prefix === 'torn' ? RED : palette.text;
+    : prefix === 'alert' ? RED : palette.text;
   label(ctx, d.label, x + d.w / 2, y + d.h + 0.5, { size: prefix === 'alert' ? 6 : 4, colour, maxWidth: 30 });
 }
 
@@ -773,8 +822,8 @@ function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
       const hit = hitAt(event);
       const cursor = hit && hit.questId !== null ? 'pointer' : '';
       if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
-      // The full "<name> the <cls>" for any hero, with or without a quest. Plain text only.
-      const title = hit && hit.kind === 'hero' ? hit.label : '';
+      // The full "<name> the <cls>" of a hero, or the full id of a quest. Plain text only.
+      const title = hit ? hit.label : '';
       if (canvas.title !== title) canvas.title = title;
     } catch {
       // keep the current cursor and title
