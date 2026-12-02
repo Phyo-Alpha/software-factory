@@ -41,6 +41,7 @@ you were given. You never edit code.
 ACCEPT
 Risk: low | medium | high
 Surfaces: api, ui, data, config, security-sensitive (all that apply)
+Research: yes | no
 
 ## Scope
 What will be built. What was cut and why.
@@ -48,9 +49,21 @@ What will be built. What was cut and why.
 ## Constraints
 Constraints from the issue or parent epic that the spec must honour.
 
+## Research questions   (required when Research: yes, 2-5 numbered questions)
+1. How do comparable products or open-source projects solve <the problem>?
+
 ## Questions            (NEEDS-INFO only: numbered, answerable in one line each)
 ## Reason               (REJECT only)
 ```
+
+**Research** (ACCEPT only): you never research yourself. You only flag it.
+Write `Research: yes` when the spec would otherwise invent acceptance criteria,
+UX or a library choice that other products or open-source projects have already
+settled. Examples: a well-known UX pattern, a choice between libraries or
+protocols, a security-sensitive design with known pitfalls. Then add
+`## Research questions` with 2-5 numbered questions, each answerable from public
+sources. Write `Research: no` for small, self-contained changes the repo already
+answers. The orchestrator then spawns the researcher before the spec.
 
 Risk is **high** if it touches auth, permissions, payments, data deletion or
 migrations, secrets, or deploy config. The approver will escalate high-risk jobs.

@@ -17,7 +17,7 @@ Arguments: `$ARGUMENTS`
 
 | Input | Action |
 |-------|--------|
-| `propose <idea>` | Run the **`/grill` skill** (`.claude/skills/grill/SKILL.md`): interview the user, then file a feature, epic or `factory:self` issue. No agents and no board changes |
+| `propose <idea>` | Run the **`/grill` skill** (`.claude/skills/grill/SKILL.md`): interview the user, then file a feature, epic or `factory:self` issue. It may spawn `researcher` for prior art (output `factory/proposals/<slug>-research.md`), and makes no board changes |
 | `run` | **Issue mode.** Work through the queue: repeatedly take the first task from `tracker ready` and run an **Issue job**, until the queue is empty or `maxJobsPerRun` jobs have run. Re-query after every job, because merges unblock dependents |
 | `run <n>` | One **Issue job** for issue `n` now, if it is ready |
 | `plan <n>` | **Epic planning.** Planner writes `factory/epics/<n>/plan.md`. Show the summary and stop for human review |
@@ -62,7 +62,7 @@ stage starts so the dashboard moves while agents work.
 {
   "id": "004-search-notes", "title": "Search notes", "issue": 12, "pr": "https://…/pull/13",
   "branch": "factory/004-search-notes", "worktree": ".worktrees/004-search-notes",
-  "stage": "intake | spec | build | checks | review | approve | merged | needs-human | rejected",
+  "stage": "intake | research | spec | build | checks | review | approve | merged | needs-human | rejected",
   "round": 1, "checks": "pending | PASS | FAIL",
   "reviews": { "security": "pending", "ux": "pending", "ui": "pending", "code": "pending" },
   "reason": "", "started": "<ISO-8601 UTC>", "updated": "<ISO-8601 UTC>"
@@ -84,14 +84,29 @@ stage starts so the dashboard moves while agents work.
      `tracker needs-info n JOB/questions.md`. Board `needs-human`,
      `reason: "waiting on issue author"`. The job ends.
    - `REJECT`: `tracker reject n "<reason line>"`. Board `rejected`. The job ends.
-3. **Spec.** Spawn `spec-writer` with `JOB/issue.md`, `JOB/intake.md`, `REPO` and
-   the output `JOB/spec.md`.
-4. Run **The build loop** (below). After every checks **PASS**:
+3. **Research.** Only when `JOB/intake.md` has the line `Research: yes`. If the
+   flag is `no` or missing, skip this step and never set a `research` stage.
+   - If `JOB/research.md` already exists, reuse it and do not spawn anything.
+     Research runs at most once per job: it is never re-run in rework rounds,
+     builder resumes or human rework.
+   - Otherwise board `stage: "research"`. Spawn `researcher` with `JOB/intake.md`
+     (its `## Research questions`), `JOB/issue.md`, `REPO` and the output
+     `JOB/research.md`. Read the first line:
+     - `RESEARCH: OK` or `RESEARCH: THIN — <reason>`: continue. THIN is not a failure.
+     - `RESEARCH: FAILED — <reason>`, a missing file or no valid status line (this
+       counts as FAILED, like a malformed review verdict, with `<reason>` "no valid
+       status line"): board `needs-human`,
+       `reason: "research failed: <reason>"`, then
+       `tracker needs-human n "research failed: <reason>"`. The job ends. The human
+       fixes permissions or connectivity and runs `/factory run <n>` again.
+4. **Spec.** Spawn `spec-writer` with `JOB/issue.md`, `JOB/intake.md`, `REPO`,
+   `JOB/research.md` if it exists, and the output `JOB/spec.md`.
+5. Run **The build loop** (below). After every checks **PASS**:
    `bash factory/push.sh factory/<id> "WT"`. On the first PASS, write `JOB/pr-body.md`
    (the spec's title, Problem and Acceptance criteria sections, plus "Factory job
    `<id>`"), then `node factory/pr.mjs open factory/<id> n "<title>" "JOB/pr-body.md"`
    and set the board's `pr` to the printed URL.
-5. **Decision.** APPROVE: run **PR merge**. ESCALATE: `pr.mjs ready factory/<id>`, then
+6. **Decision.** APPROVE: run **PR merge**. ESCALATE: `pr.mjs ready factory/<id>`, then
    `tracker needs-human n "<approver reason>. PR: <url>"`, then board `needs-human`.
    Build-loop failures (checks or rework limits): `tracker needs-human n "<reason>"`.
 
@@ -162,7 +177,20 @@ continuing in `WT`. Continue at the checks gate. This does not count against
 **`plan <n>`**
 1. `mkdir factory/epics/<n>`. Save `tracker get n --md` to `factory/epics/<n>/epic.md`.
 2. Spawn `planner` with `epic.md`, `REPO` and the output `factory/epics/<n>/plan.md`.
-3. Show the user the summary, the dependency graph and the task titles. Tell them
+   If `factory/epics/<n>/research.md` already exists from an earlier run, pass it too.
+3. **Research loop** (at most once per `plan <n>`; the board is not touched, because
+   epics are not board jobs). If `plan.md` starts with `NEEDS-RESEARCH`:
+   - If a researcher was already spawned in this `plan <n>`, or `research.md` was
+     already passed to the planner, report a plan error ("planner asked for research
+     twice") to the human and stop.
+   - Otherwise spawn `researcher` with `factory/epics/<n>/epic.md`,
+     `factory/epics/<n>/plan.md` (its `## Research questions`), `REPO` and the output
+     `factory/epics/<n>/research.md`. If its first line is `RESEARCH: FAILED — <reason>`,
+     or the file is missing or has no valid status line, report
+     `research failed: <reason>` and stop. On `RESEARCH: OK` or `RESEARCH: THIN`,
+     spawn `planner` again with `epic.md`, `factory/epics/<n>/research.md`, `REPO`
+     and the same output. A second `NEEDS-RESEARCH` is a plan error: report it and stop.
+4. Show the user the summary, the dependency graph and the task titles. Tell them
    to edit `plan.md` if needed, then run `/factory plan approve <n>`. Stop.
 
 **`plan approve <n>`**

@@ -29,7 +29,7 @@
   .stat b { display: block; font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
   .stat.alert b { color: var(--human); }
 
-  main { display: grid; grid-template-columns: repeat(8, minmax(160px, 1fr)); gap: 10px; padding: 20px 24px; overflow-x: auto; }
+  main { display: grid; grid-template-columns: repeat(9, minmax(160px, 1fr)); gap: 10px; padding: 20px 24px; overflow-x: auto; }
   .col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 60vh; display: flex; flex-direction: column; }
   .col h2 { display: flex; justify-content: space-between; margin: 0; padding: 12px 14px; font-size: 12px; font-weight: 600;
             text-transform: uppercase; letter-spacing: .6px; color: var(--muted); border-bottom: 1px solid var(--line); }
@@ -123,9 +123,9 @@
 <script>
 // Columns; a column can hold several stages (Done = merged + rejected).
 const STAGES = [
-  ['intake', 'Intake', ['intake']], ['spec', 'Spec', ['spec']], ['build', 'Build', ['build']],
-  ['checks', 'Checks', ['checks']], ['review', 'Review', ['review']], ['approve', 'Approve', ['approve']],
-  ['needs-human', 'Needs human', ['needs-human']], ['merged', 'Done', ['merged', 'rejected']],
+  ['intake', 'Intake', ['intake']], ['research', 'Research', ['research']], ['spec', 'Spec', ['spec']],
+  ['build', 'Build', ['build']], ['checks', 'Checks', ['checks']], ['review', 'Review', ['review']],
+  ['approve', 'Approve', ['approve']], ['needs-human', 'Needs human', ['needs-human']], ['merged', 'Done', ['merged', 'rejected']],
 ];
 const REVIEWERS = [['security', 'SEC'], ['ux', 'UX'], ['ui', 'UI'], ['code', 'CODE']];
 const TERMINAL = new Set(['merged', 'needs-human', 'rejected']);

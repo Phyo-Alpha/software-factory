@@ -188,7 +188,8 @@ test('planner.md may emit NEEDS-RESEARCH, but never when given research.md', asy
   assert.ok(planner.includes('NEEDS-RESEARCH'));
   assert.match(planner, /exact first line/);
   assert.ok(planner.includes('## Research questions'));
-  assert.match(planner, /never .*NEEDS-RESEARCH.* research\.md|research\.md.*never .*NEEDS-RESEARCH/s);
+  assert.match(planner, /never write NEEDS-RESEARCH when you were given a\s+`research\.md`/);
+  assert.match(planner, /no json block/);
 });
 
 test('factory SKILL.md plan <n> runs the research loop at most once', async () => {
