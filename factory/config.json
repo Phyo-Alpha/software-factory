@@ -4,5 +4,9 @@
   "maxGateRetries": 2,
   "maxJobsPerRun": 10,
   "dashboardPort": 8000,
-  "reviewers": ["security", "ux", "ui", "code"]
+  "reviewers": ["security", "ux", "ui", "code"],
+  "prices": {
+    "claude-opus-5-5": { "input": 4, "cacheWrite1h": 8, "cacheRead": 0.2, "output": 20 },
+    "claude-sonnet-5-5": { "input": 2, "cacheWrite1h": 4, "cacheRead": 0.1, "output": 10 }
+  }
 }

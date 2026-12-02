@@ -121,6 +121,8 @@ to `.claude/settings.local.json`:
 ```
 
 Only the main session and the factory agents are logged; other subagents are skipped.
+On a factory agent's SubagentStop it also logs one `cost` line per model (tokens and
+`usd`), counted from that agent's transcript and priced from `prices` in `factory/config.json`.
 
 - **Logged:** `ts`, `agent_type`, `agent_id`, `event`, `tool`, `target`, `ok`. `target`
   is a repo-relative path (file tools, Glob/Grep), the first word of a Bash command,
