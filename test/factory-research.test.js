@@ -302,7 +302,7 @@ test('AGENTS.md researcher bullet names the orchestrator-enforced gate', async (
   const bullet = factory.split(/\n(?=- )/).find((b) => b.includes('researcher'));
   assert.ok(bullet.includes(GATE));
   assert.match(bullet, /orchestrator/);
-  assert.match(bullet, /human follow-up/);
+  assert.ok(bullet.includes('factory/hooks/researcher-guard.mjs'), 'bullet names the write-guard hook');
 });
 
 // ---------- AC7: board, dashboard, docs ----------

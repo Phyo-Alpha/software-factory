@@ -121,8 +121,10 @@ researcher could overwrite tracked files that you later run, such as
    the human confirms and re-runs.
 
 Limit: `git status` cannot see edits to files that are *already* git-ignored, such
-as other jobs' `JOB/*.md` or `board.json`. Scoping the researcher's `Write` to its
-output path (settings or a PreToolUse hook) is a human follow-up.
+as other jobs' `JOB/*.md` or `board.json`. That gap is covered by the
+`factory/hooks/researcher-guard.mjs` PreToolUse hook (wired in
+`.claude/settings.json`), which blocks every researcher write except its own
+`research.md`. This gate stays as a second, independent check.
 
 ## Issue job (issue `n`)
 
