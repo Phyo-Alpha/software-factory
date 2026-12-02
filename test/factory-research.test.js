@@ -247,6 +247,62 @@ test('factory SKILL.md handles research FAILED and THIN', async () => {
   assert.ok(skill.includes('RESEARCH: THIN'));
 });
 
+// ---------- Round 2 (security review): research integrity gate ----------
+
+const GATE = 'Research integrity gate';
+const BREACH = 'researcher wrote outside research.md';
+
+test('factory SKILL.md defines a git-only integrity gate around every researcher spawn', async () => {
+  const skill = await read(FACTORY_SKILL);
+  const gate = section(skill, `## ${GATE}`);
+  assert.ok(gate.includes('git -C "REPO" worktree list --porcelain'));
+  assert.ok(gate.includes('status --porcelain --untracked-files=all --ignored'));
+  assert.match(gate, /\*\*Before\*\* spawning/);
+  assert.match(gate, /\*\*After\*\* the researcher returns/);
+  assert.match(gate, /Never write it to a file/);
+  assert.ok(gate.includes(BREACH));
+  assert.ok(gate.includes(`reason: "${BREACH}"`));
+  assert.match(gate, /do not run `node factory\/\*`, `bash factory\/\*`/);
+  assert.match(gate, /never a `factory\/` script/);
+});
+
+test('the Issue job runs the gate before reading the researcher status line', async () => {
+  const issueJob = section(await read(FACTORY_SKILL), '## Issue job');
+  assertInOrder(issueJob, ['**Research.**', GATE, 'Read the first line', '**Spec.**']);
+  assert.match(issueJob, /re-check its status line/);
+});
+
+test('plan <n> runs the gate before reading the researcher status line', async () => {
+  const planning = section(await read(FACTORY_SKILL), '## Epic planning');
+  assertInOrder(planning, ['spawn `researcher`', GATE, 'If its first line is']);
+});
+
+test('grill SKILL.md runs the integrity gate around its researcher spawn', async () => {
+  const grill = await read(GRILL_SKILL);
+  assert.ok(grill.includes(GATE));
+  assert.ok(grill.includes(BREACH));
+});
+
+test('factory SKILL.md sanitises the researcher-supplied reason before any command', async () => {
+  const issueJob = section(await read(FACTORY_SKILL), '## Issue job');
+  assert.ok(issueJob.includes('one line of at most 200 characters'));
+  assert.ok(issueJob.includes('strip `"`, `` ` ``, `$` and `\\`'));
+});
+
+test('researcher.md never reads secret files', async () => {
+  const { body } = splitFrontmatter(await read(RESEARCHER));
+  assert.match(body, /Never Read `\.env\*`/);
+  assert.ok(body.includes('.claude/settings.local.json'));
+});
+
+test('AGENTS.md researcher bullet names the orchestrator-enforced gate', async () => {
+  const factory = section(await read(AGENTS_MD), '## Factory');
+  const bullet = factory.split(/\n(?=- )/).find((b) => b.includes('researcher'));
+  assert.ok(bullet.includes(GATE));
+  assert.match(bullet, /orchestrator/);
+  assert.match(bullet, /human follow-up/);
+});
+
 // ---------- AC7: board, dashboard, docs ----------
 
 test('factory SKILL.md board stage enum puts research between intake and spec', async () => {
