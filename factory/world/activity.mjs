@@ -53,8 +53,8 @@ const INITIAL_HERO = Object.freeze({
 /** A fresh frozen hero holding exactly the contract fields, with its own frozen instances. */
 const freezeHero = (hero) => Object.freeze({
   action: hero.action,
-  target: hero.target,
-  host: hero.host,
+  target: cap(hero.target),
+  host: cap(hero.host),
   strikes: hero.strikes,
   failStreak: hero.failStreak,
   failAgentId: hero.failAgentId,
