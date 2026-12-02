@@ -314,7 +314,8 @@ describe('GET /api/activity since', () => {
 
 describe('GET /api/activity read bound', () => {
   test('AC6 reads at most 256 KB from a file larger than 1 MB', async () => {
-    const big = Array.from({ length: 1200 }, (_, i) => `{"ts":"${String(i).padStart(4, '0')}${'x'.repeat(1000)}"}\n`).join('');
+    // ~2 KB lines: about 130 fit in one window, so the byte bound (not the 200-line cap) binds.
+    const big = Array.from({ length: 600 }, (_, i) => `{"ts":"${String(i).padStart(4, '0')}${'x'.repeat(2000)}"}\n`).join('');
     assert.ok(bytes(big) > 1024 * 1024);
     await withActivity(big, async ({ getActivity }) => {
       let since = 0;
