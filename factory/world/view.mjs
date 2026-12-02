@@ -167,7 +167,7 @@ function sleepMarks(heroes, heroRects) {
     const r = heroRects.get(h.role);
     return [
       drawable('mark', `zzz:${h.role}`, rectAt(r.x + r.w + 4, r.y - 2, { w: 10, h: 7 }), 'zzz', { role: h.role }),
-      drawable('text', `idle:${h.role}`, rectAt(r.x + r.w / 2, r.y - 9, { w: 20, h: 6 }), `idle ${h.idleMinutes}m`, { role: h.role }),
+      drawable('text', `idle:${h.role}`, rectAt(r.x + r.w / 2, r.y + r.h + 9, { w: 20, h: 6 }), `idle ${h.idleMinutes}m`, { role: h.role }),
     ];
   });
 }
