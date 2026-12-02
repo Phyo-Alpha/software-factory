@@ -107,7 +107,9 @@ export function parseBoard(text) {
 }
 
 function isValidJob(job) {
-  return isObject(job) && typeof job.id === 'string' && job.id !== '' && Object.hasOwn(STAGES, job.stage);
+  // The typeof check matters: hasOwn coerces keys, so ['build'] would otherwise pass as 'build'.
+  return isObject(job) && typeof job.id === 'string' && job.id !== ''
+    && typeof job.stage === 'string' && Object.hasOwn(STAGES, job.stage);
 }
 
 function flagsOf(reviews) {
