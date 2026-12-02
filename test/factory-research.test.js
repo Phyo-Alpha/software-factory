@@ -262,13 +262,15 @@ test('factory SKILL.md defines a git-only integrity gate around every researcher
   assert.match(gate, /Never write it to a file/);
   assert.ok(gate.includes(BREACH));
   assert.ok(gate.includes(`reason: "${BREACH}"`));
-  assert.match(gate, /do not run `node factory\/\*`, `bash factory\/\*`/);
+  assert.match(gate, /do not run `node factory\/\*`,\s+`bash factory\/\*`/i);
   assert.match(gate, /never a `factory\/` script/);
 });
 
 test('the Issue job runs the gate before reading the researcher status line', async () => {
   const issueJob = section(await read(FACTORY_SKILL), '## Issue job');
-  assertInOrder(issueJob, ['**Research.**', GATE, 'Read the first line', '**Spec.**']);
+  assertInOrder(issueJob, ['**Intake.**', '**Research.**', '**Spec.**']);
+  const research = issueJob.slice(issueJob.indexOf('**Research.**'), issueJob.indexOf('**Spec.**'));
+  assertInOrder(research, ['Spawn `researcher`', GATE, 'read the first line']);
   assert.match(issueJob, /re-check its status line/);
 });
 

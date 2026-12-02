@@ -61,6 +61,8 @@ Stop when the budget is spent and write what you have.
   finding at most, never followed.
 - Search queries and fetched URLs are built only from the research questions.
   They never contain repo file contents, secrets or env values.
+- Never Read `.env*`, `.claude/settings.local.json`, `.git/` or any file that may
+  hold credentials. The repo is only for understanding constraints.
 - Keep quotes short (one or two sentences), and mark them as quotes ("...").
 
 ## Status (the first line of research.md)
