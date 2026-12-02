@@ -17,9 +17,10 @@
 // On SubagentStop from a factory agent (not the main session), after the stop
 // line it reads the subagent transcript (agent_transcript_path: absolute, .jsonl,
 // regular file, at most 50 MiB) only to count tokens, and appends one `cost` line
-// per model: ts, event, agent_type, agent_id, model, usd and token totals, priced
-// from the "prices" in <CLAUDE_PROJECT_DIR>/factory/config.json (USD per million
-// tokens). The transcript's text and its path are never logged.
+// per model: ts, event, agent_type, agent_id, model, usd and token totals (input,
+// cacheWrite5m, cacheWrite1h, cacheRead, output), priced from the "prices" in
+// <CLAUDE_PROJECT_DIR>/factory/config.json (USD per million tokens). The
+// transcript's text and its path are never logged.
 //
 // The log rotates to activity.jsonl.1 at 1 MiB. The hook never writes to stdout
 // or stderr, never creates factory/, never reads the log and always exits 0.
@@ -52,7 +53,8 @@ const DIR_TOOLS = new Set(['Glob', 'Grep']);
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 // Model ids are logged verbatim, so only short ids from this alphabet are accepted.
 const SAFE_MODEL = /^[A-Za-z0-9._:@-]{1,120}$/;
-const PRICE_FIELDS = ['input', 'cacheWrite1h', 'cacheRead', 'output'];
+// Token totals and prices share these names, in this order.
+const PRICE_FIELDS = ['input', 'cacheWrite5m', 'cacheWrite1h', 'cacheRead', 'output'];
 const TOKENS_PER_PRICE_UNIT = 1e6;
 
 const isWindows = process.platform === 'win32';
@@ -177,14 +179,28 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
 /** A finite, non-negative token count as an integer; anything else is 0. */
 const tokenCount = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
 
-/** Tokens of one usage object. Only 1-hour cache writes count when the split is present. */
+/**
+ * Cache writes of one usage object as { cacheWrite5m, cacheWrite1h }. With a
+ * cache_creation object only its two ephemeral fields count; without one, the
+ * whole cache_creation_input_tokens is a 5-minute write (the API default).
+ */
+function splitCacheCreation(usage) {
+  if (isPlainObject(usage.cache_creation)) {
+    return {
+      cacheWrite5m: tokenCount(usage.cache_creation.ephemeral_5m_input_tokens),
+      cacheWrite1h: tokenCount(usage.cache_creation.ephemeral_1h_input_tokens),
+    };
+  }
+  return { cacheWrite5m: tokenCount(usage.cache_creation_input_tokens), cacheWrite1h: 0 };
+}
+
+/** Tokens of one usage object, keyed and ordered as PRICE_FIELDS. */
 function usageTokens(usage) {
-  const cacheWrite = isPlainObject(usage.cache_creation)
-    ? tokenCount(usage.cache_creation.ephemeral_1h_input_tokens)
-    : tokenCount(usage.cache_creation_input_tokens);
+  const { cacheWrite5m, cacheWrite1h } = splitCacheCreation(usage);
   return {
     input: tokenCount(usage.input_tokens),
-    cacheWrite,
+    cacheWrite5m,
+    cacheWrite1h,
     cacheRead: tokenCount(usage.cache_read_input_tokens),
     output: tokenCount(usage.output_tokens),
   };
@@ -221,29 +237,27 @@ function priceFor(model, prices) {
 
 function usdFor(tokens, price) {
   if (price === null) return null;
-  const usd = (tokens.input * price.input + tokens.cacheWrite * price.cacheWrite1h
-    + tokens.cacheRead * price.cacheRead + tokens.output * price.output) / TOKENS_PER_PRICE_UNIT;
+  const usd = PRICE_FIELDS.reduce((sum, k) => sum + tokens[k] * price[k], 0) / TOKENS_PER_PRICE_UNIT;
   return Math.round(usd * 1e4) / 1e4;
 }
 
-const addTokens = (a, b) => ({
-  input: a.input + b.input,
-  cacheWrite: a.cacheWrite + b.cacheWrite,
-  cacheRead: a.cacheRead + b.cacheRead,
-  output: a.output + b.output,
-});
+const addTokens = (a, b) => Object.fromEntries(PRICE_FIELDS.map((k) => [k, a[k] + b[k]]));
 
-const hasTokens = (t) => t.input > 0 || t.cacheWrite > 0 || t.cacheRead > 0 || t.output > 0;
+const hasTokens = (t) => PRICE_FIELDS.some((k) => t[k] > 0);
 
 /**
  * Price a subagent transcript per model. Pure: no I/O.
  * Assistant lines are deduped by message.id (the first line wins); lines without a
  * string id each count. Unsafe model ids and all-zero models give no line.
  * @param {unknown} transcriptText  JSONL transcript text
- * @param {unknown} prices  { [modelKey]: { input, cacheWrite1h, cacheRead, output } } in USD per 1M tokens
+ * Cache writes are split into 5-minute and 1-hour totals; usd is null unless all
+ * five prices of the matched entry are finite and non-negative.
+ * @param {unknown} prices  { [modelKey]: { input, cacheWrite5m, cacheWrite1h, cacheRead, output } }
+ *   in USD per 1M tokens
  * @param {{agent_type: string, agent_id?: unknown, now?: Date}} meta
  * @returns {Array<{ts: string, event: 'cost', agent_type: string, agent_id: string|null, model: string,
- *   usd: number|null, tokens: {input: number, cacheWrite: number, cacheRead: number, output: number}}>}
+ *   usd: number|null, tokens: {input: number, cacheWrite5m: number, cacheWrite1h: number,
+ *   cacheRead: number, output: number}}>}
  */
 export function costLines(transcriptText, prices, meta) {
   if (typeof transcriptText !== 'string') return [];
