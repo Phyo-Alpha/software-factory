@@ -14,19 +14,19 @@ const place = (label, x, y, outside = false) => Object.freeze({ label, x, y, out
 /** Places in a 480x270 logical scene, keyed by id. Only forest and camp are outside town. */
 export const LOCATIONS = Object.freeze({
   square: place('Quest board square', 240, 135),
-  gate: place('Town gate', 240, 255),
-  forest: place('Far forest', 30, 60, true),
-  camp: place('Expedition camp', 450, 40, true),
-  scriptorium: place('Scriptorium', 120, 90),
-  forge: place('Forge', 340, 190),
-  'training-yard': place('Training yard', 400, 225),
-  watchtower: place('Watchtower', 380, 60),
-  market: place('Market', 300, 110),
-  studio: place('Studio', 160, 185),
-  library: place('Library', 100, 145),
+  gate: place('Town gate', 240, 240),
+  forest: place('Far forest', 40, 40, true),
+  camp: place('Expedition camp', 440, 40, true),
+  scriptorium: place('Scriptorium', 150, 45),
+  forge: place('Forge', 330, 195),
+  'training-yard': place('Training yard', 330, 115),
+  watchtower: place('Watchtower', 330, 40),
+  market: place('Market', 405, 125),
+  studio: place('Studio', 165, 115),
+  library: place('Library', 75, 125),
   castle: place('Castle', 240, 35),
-  tavern: place('Tavern', 70, 205),
-  campfire: place('Campfire', 300, 245),
+  tavern: place('Tavern', 90, 215),
+  campfire: place('Campfire', 405, 225),
 });
 
 const role = (roleId, agentType, name, cls, home) => Object.freeze({ role: roleId, agentType, name, cls, home });

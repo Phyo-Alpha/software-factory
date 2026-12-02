@@ -1283,8 +1283,9 @@ describe('job 017 AC1 ground layer', () => {
     assert.deepEqual(calls[0], ['fillRect', 0, 0, W, H]);
     const firstPath = calls.findIndex((c) => c[0] === 'beginPath' || c[0] === 'moveTo');
     assert.ok(firstPath > 0, 'roads follow the ground');
-    const ground = calls.slice(1, firstPath);
-    assert.ok(ground.every((c) => c[0] === 'fillRect'), 'only fillRects between the background and the roads');
+    const between = calls.slice(1, firstPath);
+    assert.deepEqual([...new Set(between.map((c) => c[0]))].filter((name) => name !== 'save'), ['fillRect'], 'only ground fills before the roads');
+    const ground = callsOf(between, 'fillRect');
     const key = (r) => `${r[0]},${r[1]},${r[2]},${r[3]}`;
     assert.deepEqual(ground.map((c) => key(c.slice(1))).sort(), tiles.map((t) => key([t.x, t.y, t.w, t.h])).sort());
     assert.equal(callsOf(calls.slice(firstPath), 'fillRect').length, 0, 'no ground is painted over the roads');
