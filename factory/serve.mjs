@@ -68,7 +68,11 @@ const server = createServer(async (req, res) => {
   }
 });
 
+export function createDashboardServer() {
+  throw new Error('not implemented');
+}
+
 const HOST = process.env.FACTORY_HOST ?? '::1';
-server.listen(PORT, HOST, () => {
+if (process.argv[1] === fileURLToPath(import.meta.url)) server.listen(PORT, HOST, () => {
   console.log(`Factory dashboard → http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${PORT}`);
 });

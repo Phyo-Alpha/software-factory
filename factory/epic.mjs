@@ -222,6 +222,10 @@ export async function fileEpic(n, { tracker, dir = epicDir(n), log = (text) => p
   return rows;
 }
 
+export async function updateBoardEpic() {
+  throw new Error('not implemented');
+}
+
 async function main([command, n, ...extra]) {
   if (!['validate', 'file'].includes(command) || extra.length) throw new Error(USAGE);
   if (!EPIC_NUMBER.test(n ?? '')) throw new Error(`epic number must be a positive integer, got "${n ?? ''}". ${USAGE}`);
