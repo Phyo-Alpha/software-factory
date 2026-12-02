@@ -99,6 +99,35 @@ AGENTS.md                         stack, commands and conventions every agent re
 docs/PLAN.md                      design and the v2/v3 roadmap
 ```
 
+## Activity hook (optional)
+
+`factory/hooks/activity.mjs` is an optional Claude Code hook that appends one
+redacted JSON line per tool call or subagent start/stop to `factory/activity.jsonl`
+(git-ignored, rotated to `factory/activity.jsonl.1` at 1 MiB). It runs async, never
+talks to the model and always exits 0. The dashboard works without the hook; it is
+not registered in `.claude/settings.json`. To turn it on for your machine, add this
+to `.claude/settings.local.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/factory/hooks/activity.mjs\"", "async": true }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/factory/hooks/activity.mjs\"", "async": true }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/factory/hooks/activity.mjs\"", "async": true }] }],
+    "SubagentStart": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/factory/hooks/activity.mjs\"", "async": true }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/factory/hooks/activity.mjs\"", "async": true }] }]
+  }
+}
+```
+
+Only the main session and the factory agents are logged; other subagents are skipped.
+
+- **Logged:** `ts`, `agent_type`, `agent_id`, `event`, `tool`, `target`, `ok`. `target`
+  is a repo-relative path (file tools, Glob/Grep), the first word of a Bash command,
+  or a WebFetch hostname; otherwise `null`.
+- **Never logged:** file contents or edit strings, full commands, URL paths or query
+  strings, Glob/Grep patterns, prompts, search queries, tool output, or transcripts.
+
 ## Use it in another repo
 
 1. Copy `.claude/`, `factory/` and `AGENTS.md`. Add the `.gitignore` lines.
