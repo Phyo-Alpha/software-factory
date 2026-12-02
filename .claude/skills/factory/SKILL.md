@@ -8,8 +8,10 @@ disable-model-invocation: true
 # /factory: the orchestrator
 
 The session that runs this skill is the **orchestrator**. You run the loops below,
-spawn every agent, and you are the **only writer of `factory/board.json`**. You do
-not write specs, code or reviews yourself. Agents do, each into its own file.
+spawn every agent, and you are the **only writer of `factory/board.json`** (the one
+exception is `node factory/epic.mjs board`, which you call and which only touches
+`epics`). You do not write specs, code or reviews yourself. Agents do, each into its
+own file.
 
 Arguments: `$ARGUMENTS`
 
@@ -35,7 +37,7 @@ node factory/tracker/index.mjs ready | get <n> [--md] | start <n> | release <n>
 node factory/tracker/index.mjs needs-human <n> <reason> | needs-info <n> <questionFile> | reject <n> <reason>
 node factory/tracker/index.mjs comment <n> <textFile> | create-child <epic> <title> <bodyFile> | block <n> <blockerN> | children <n>
 node factory/pr.mjs open <branch> <n> <title> <bodyFile> | url <branch> | ready <branch> | merge <branch>
-node factory/epic.mjs validate <n> | file <n>
+node factory/epic.mjs validate <n> | file <n> | board <n> <stage>
 bash factory/push.sh <branch> <worktree>
 bash factory/checks.sh
 ```
@@ -54,9 +56,13 @@ in your own reasoning. Go through these commands.
 
 ## board.json contract
 
-`factory/board.json` = `{ "jobs": [ Job, ... ] }`. Create it if missing. Rewrite the
-whole file on every transition. Always set `updated`. Update the board **before** each
-stage starts so the dashboard moves while agents work.
+`factory/board.json` = `{ "jobs": [ Job, ... ], "epics": [ Epic, ... ] }`. Create it if
+missing. Rewrite the whole file on every job transition, and keep `epics` (and any other
+key) unchanged when you do: only `node factory/epic.mjs board` writes `epics`. Always set
+`updated`. Update the board **before** each stage starts so the dashboard moves while
+agents work.
+
+Job:
 
 ```json
 {
@@ -69,6 +75,17 @@ stage starts so the dashboard moves while agents work.
 }
 ```
 `issue` and `pr` are `null` for local jobs.
+
+Epic (optional, one per epic, keyed by `number`; written only by `epic.mjs board`):
+```json
+{
+  "number": 8, "title": "Search", "stage": "planning | awaiting-approval | filed",
+  "tasks": [{ "key": "t2", "number": 10, "title": "Search API", "blockedBy": [9] }],
+  "updated": "<ISO-8601 UTC>"
+}
+```
+Before filing, task `number` is `null` and `blockedBy` only holds external `#n` refs.
+The dashboard derives each task's status from `jobs` (by `issue`).
 
 ## Issue job (issue `n`)
 
@@ -175,11 +192,13 @@ continuing in `WT`. Continue at the checks gate. This does not count against
 
 ## Epic planning
 **`plan <n>`**
-1. `mkdir factory/epics/<n>`. Save `tracker get n --md` to `factory/epics/<n>/epic.md`.
+1. `mkdir factory/epics/<n>`. Save `tracker get n --md` to `factory/epics/<n>/epic.md`,
+   then run `node factory/epic.mjs board <n> planning` so the dashboard shows the epic.
 2. Spawn `planner` with `epic.md`, `REPO` and the output `factory/epics/<n>/plan.md`.
    If `factory/epics/<n>/research.md` already exists from an earlier run, pass it too.
-3. **Research loop** (at most once per `plan <n>`; the board is not touched, because
-   epics are not board jobs). If `plan.md` starts with `NEEDS-RESEARCH`:
+3. **Research loop** (at most once per `plan <n>`). No job is added to board.json
+   `jobs`, and the epic stays `planning` until step 4. If `plan.md` starts with
+   `NEEDS-RESEARCH`:
    - If a researcher was already spawned in this `plan <n>`, or `research.md` was
      already passed to the planner, report a plan error ("planner asked for research
      twice") to the human and stop.
@@ -190,7 +209,9 @@ continuing in `WT`. Continue at the checks gate. This does not count against
      `research failed: <reason>` and stop. On `RESEARCH: OK` or `RESEARCH: THIN`,
      spawn `planner` again with `epic.md`, `factory/epics/<n>/research.md`, `REPO`
      and the same output. A second `NEEDS-RESEARCH` is a plan error: report it and stop.
-4. Show the user the summary, the dependency graph and the task titles. Tell them
+4. Once `plan.md` holds a real plan (not `NEEDS-RESEARCH`), run
+   `node factory/epic.mjs board <n> awaiting-approval`.
+5. Show the user the summary, the dependency graph and the task titles. Tell them
    to edit `plan.md` if needed, then run `/factory plan approve <n>`. Stop.
 
 **`plan approve <n>`**
@@ -204,7 +225,9 @@ Do not parse, file or link by hand. `factory/epic.mjs` does all of it.
    failure, fix the cause and run the same command again. Already filed tasks and
    links (and children with the same title) are reused, never duplicated. If it
    exits non-zero, report its error line and stop.
-3. Show the user the table it prints (key → #number → blocked by). `/factory run`
+3. Run `node factory/epic.mjs board <n> filed` so the dashboard shows each sub-issue
+   and its live status.
+4. Show the user the table it prints (key → #number → blocked by). `/factory run`
    now builds them in dependency order, because blocked issues are never `ready`.
 
 ## Rules
