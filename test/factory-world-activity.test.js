@@ -414,6 +414,9 @@ describe('AC5 robust input', () => {
     for (const ok of [false, null, undefined, 'true', 1]) skipped({ ...line({ event: 'PostToolUse' }), ok });
     for (const ok of [true, null, undefined, 0]) skipped({ ...line({ event: 'PostToolUseFailure' }), ok });
     for (const ok of [true, false, 'null']) skipped({ ...line({ event: 'PreToolUse' }), ok });
+    for (const event of ['SubagentStart', 'SubagentStop']) {
+      for (const ok of [true, false]) skipped({ ...line({ event, tool: null, target: null }), ok });
+    }
     const absent = line({ event: 'PreToolUse' });
     delete absent.ok;
     assert.equal(builderAfter([absent]).action, 'scouting');
