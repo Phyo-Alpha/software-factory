@@ -575,6 +575,15 @@ describe('AC7 purity, bounds and gate', () => {
     assert.equal(builderAfter([line({ tool: 'WebFetch', target: long })]).host, 'x'.repeat(120));
   });
 
+  test('long target and host in a supplied state are truncated too', () => {
+    const good = initialActivity();
+    const long = 'y'.repeat(300);
+    const state = { ...good, heroes: { ...good.heroes, builder: { ...good.heroes.builder, target: long, host: long } } };
+    const hero = reduce([], {}, state).heroes.builder;
+    assert.equal(hero.target, 'y'.repeat(120));
+    assert.equal(hero.host, 'y'.repeat(120));
+  });
+
   test('target strings are stored verbatim as data', () => {
     const nasty = '<img src=x onerror=alert(1)>';
     assert.equal(builderAfter([line({ tool: 'Read', target: nasty })]).target, nasty);
