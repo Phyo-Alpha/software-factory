@@ -91,7 +91,7 @@ test('parsePlan rejects tasks without a key, title or body', () => {
 
 test('parsePlan rejects a blockedBy that is not an array', () => {
   assert.throws(() => parsePlan(planMd({ tasks: [task('t1', 't0')] })), /task "t1".*"blockedBy" must be an array/);
-  assert.throws(() => parsePlan(planMd({ tasks: [task('t1', undefined)] })), /task "t1".*"blockedBy" must be an array/);
+  assert.throws(() => parsePlan(planMd({ tasks: [task('t1', [], { blockedBy: undefined })] })), /task "t1".*"blockedBy" must be an array/);
 });
 
 test('parsePlan rejects duplicate keys and duplicate titles', () => {

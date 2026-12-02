@@ -1,7 +1,241 @@
 #!/usr/bin/env node
-// Stub: not implemented yet (RED checkpoint).
-const todo = () => { throw new Error('not implemented'); };
-export const parsePlan = todo;
-export const topoOrder = todo;
-export const fileEpic = async () => todo();
-export const formatTable = todo;
+// Files an approved epic plan as tracker sub-issues, the same way every time.
+//   node factory/epic.mjs validate <n>   check factory/epics/<n>/plan.md (no tracker calls)
+//   node factory/epic.mjs file <n>       create sub-issues in dependency order, add blocked-by links
+//
+// `file` is idempotent: factory/epics/<n>/filed.json records each task and link as
+// soon as it exists, and a child whose exact title is already under the epic is
+// reused, so a re-run after a partial failure never creates duplicates.
+// filed.json shape: { "tasks": { "<key>": <number> }, "blocks": ["<task#><-<blocker#>"] }
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadTracker } from './tracker/index.mjs';
+
+const USAGE = 'usage: node factory/epic.mjs validate <n> | file <n>';
+const JSON_BLOCK = /^```json[^\S\r\n]*\r?\n([\s\S]*?)^```[^\S\r\n]*$/gm;
+const ISSUE_REF = /^#[1-9]\d*$/;
+const EPIC_NUMBER = /^[1-9]\d*$/;
+
+const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
+const isIssueNumber = (value) => Number.isInteger(value) && value > 0;
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const epicDir = (n) => fileURLToPath(new URL(`./epics/${n}/`, import.meta.url));
+
+function extractJson(markdown) {
+  const blocks = [...markdown.matchAll(JSON_BLOCK)];
+  if (blocks.length !== 1) {
+    throw new Error(`plan.md must contain exactly one \`\`\`json block (found ${blocks.length})`);
+  }
+  try {
+    return JSON.parse(blocks[0][1]);
+  } catch (err) {
+    throw new Error(`plan.md json block is not valid JSON: ${err.message}`);
+  }
+}
+
+function validateTask(task, index) {
+  if (!isObject(task) || !isNonEmptyString(task.key)) {
+    throw new Error(`task ${index + 1} in plan.md must have a non-empty string "key"`);
+  }
+  const { key } = task;
+  if (!isNonEmptyString(task.title)) throw new Error(`task "${key}" must have a non-empty string "title"`);
+  if (typeof task.body !== 'string') throw new Error(`task "${key}" must have a string "body"`);
+  if (!Array.isArray(task.blockedBy)) {
+    throw new Error(`task "${key}": "blockedBy" must be an array of task keys or "#<issue number>" (use [] for none)`);
+  }
+  return { key, title: task.title, body: task.body, blockedBy: [...new Set(task.blockedBy)] };
+}
+
+function assertUnique(tasks) {
+  const keys = new Set();
+  const titles = new Map();
+  for (const { key, title } of tasks) {
+    if (keys.has(key)) throw new Error(`duplicate task key "${key}" in plan.md: every task needs its own key`);
+    keys.add(key);
+    if (titles.has(title)) {
+      throw new Error(`tasks "${titles.get(title)}" and "${key}" have the same title: titles must be unique`);
+    }
+    titles.set(title, key);
+  }
+  for (const { key, blockedBy } of tasks) {
+    const unknown = blockedBy.find((ref) => !(typeof ref === 'string' && (keys.has(ref) || ISSUE_REF.test(ref))));
+    if (unknown !== undefined) {
+      throw new Error(`task "${key}" is blocked by unknown key ${JSON.stringify(unknown)} (use a task key from this plan or "#<issue number>")`);
+    }
+  }
+}
+
+/**
+ * Parses and validates the single ```json block of a plan.md.
+ * @param {string} markdown plan.md content
+ * @param {number|string} [expectedEpic] when given, a differing `epic` field is rejected
+ * @returns {{ epic: number|undefined, tasks: Array<{key, title, body, blockedBy: string[]}> }}
+ */
+export function parsePlan(markdown, expectedEpic) {
+  const plan = extractJson(markdown);
+  if (!isObject(plan) || !Array.isArray(plan.tasks) || plan.tasks.length === 0) {
+    throw new Error('plan.md json block must have a non-empty "tasks" array');
+  }
+  if (expectedEpic !== undefined && plan.epic !== undefined && String(plan.epic) !== String(expectedEpic)) {
+    throw new Error(`plan.md is for epic #${plan.epic}, not #${expectedEpic}: check the epic number or the plan`);
+  }
+  const tasks = plan.tasks.map(validateTask);
+  assertUnique(tasks);
+  topoOrder(tasks);
+  return { epic: plan.epic, tasks };
+}
+
+function findCycle(remaining, placed) {
+  const byKey = new Map(remaining.map((t) => [t.key, t]));
+  const path = [];
+  let key = remaining[0].key;
+  while (!path.includes(key)) {
+    path.push(key);
+    key = byKey.get(key).blockedBy.find((ref) => byKey.has(ref) && !placed.has(ref));
+  }
+  return [...path.slice(path.indexOf(key)), key];
+}
+
+/**
+ * Orders tasks so every task comes after the tasks it is blocked by. Ties keep plan
+ * order. `#<n>` references are external and ignored here.
+ * @throws {Error} `dependency cycle: a -> b -> a`
+ */
+export function topoOrder(tasks) {
+  const placed = new Set();
+  const ordered = [];
+  let remaining = [...tasks];
+  while (remaining.length) {
+    const next = remaining.find((t) => t.blockedBy.every((ref) => ISSUE_REF.test(ref) || placed.has(ref)));
+    if (!next) throw new Error(`dependency cycle: ${findCycle(remaining, placed).join(' -> ')}`);
+    placed.add(next.key);
+    ordered.push(next);
+    remaining = remaining.filter((t) => t !== next);
+  }
+  return ordered;
+}
+
+async function readPlan(n, dir) {
+  try {
+    return await readFile(join(dir, 'plan.md'), 'utf8');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    throw new Error(`no plan.md for epic #${n} (looked in ${dir}): run /factory plan ${n} first`);
+  }
+}
+
+/** Reads and validates plan.md for epic `n`. Makes no tracker calls. */
+export async function validateEpic(n, { dir = epicDir(n) } = {}) {
+  return parsePlan(await readPlan(n, dir), n);
+}
+
+async function loadFiled(dir) {
+  const file = join(dir, 'filed.json');
+  let raw;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return { tasks: {}, blocks: [] };
+    throw err;
+  }
+  const fix = `fix or delete ${file} and re-run`;
+  let filed;
+  try {
+    filed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`filed.json is not valid JSON (${err.message}): ${fix}`);
+  }
+  const tasks = filed?.tasks ?? {};
+  const blocks = filed?.blocks ?? [];
+  if (!isObject(filed) || !isObject(tasks) || !Object.values(tasks).every(isIssueNumber)) {
+    throw new Error(`filed.json must look like { "tasks": { "<key>": <issue number> }, "blocks": [] }: ${fix}`);
+  }
+  if (!Array.isArray(blocks) || !blocks.every((b) => typeof b === 'string')) {
+    throw new Error(`filed.json "blocks" must be an array of "<task#><-<blocker#>" strings: ${fix}`);
+  }
+  return { ...filed, tasks, blocks };
+}
+
+const saveFiled = (dir, filed) => writeFile(join(dir, 'filed.json'), `${JSON.stringify(filed, null, 2)}\n`);
+
+function issueNumberOf(created, key) {
+  if (!isIssueNumber(created?.number)) {
+    throw new Error(`createChild for "${key}" returned no valid issue number (got ${JSON.stringify(created)}): check the tracker, then re-run; the title match will reuse it if it was created`);
+  }
+  return created.number;
+}
+
+const resolveRef = (ref, filedTasks) => (ISSUE_REF.test(ref) ? Number(ref.slice(1)) : filedTasks[ref]);
+
+/** Renders rows as an aligned `key  issue  blocked by` table. */
+export function formatTable(rows) {
+  const cells = [
+    ['key', 'issue', 'blocked by'],
+    ...rows.map((r) => [r.key, `#${r.issue}`, r.blockedBy.map((b) => `#${b}`).join(', ') || '-']),
+  ];
+  const widths = [0, 1].map((col) => Math.max(...cells.map((c) => c[col].length)));
+  return cells.map(([key, issue, blockers]) => `${key.padEnd(widths[0])}  ${issue.padEnd(widths[1])}  ${blockers}`.trimEnd()).join('\n');
+}
+
+/**
+ * Files the plan for epic `n`: creates missing sub-issues in topological order, then
+ * adds missing blocked-by links. Progress is saved to filed.json after every step.
+ * @param {number|string} n epic number
+ * @param {{ tracker: { createChild, children, block }, dir?: string, log?: (text: string) => void }} options
+ * @returns {Promise<Array<{ key: string, issue: number, blockedBy: number[] }>>} table rows, topological order
+ */
+export async function fileEpic(n, { tracker, dir = epicDir(n), log = (text) => process.stdout.write(`${text}\n`) }) {
+  const epicId = String(n);
+  const ordered = topoOrder((await validateEpic(n, { dir })).tasks);
+  let filed = await loadFiled(dir);
+
+  const existing = new Map();
+  for (const child of await tracker.children(epicId)) {
+    if (isIssueNumber(child?.number) && !existing.has(child.title)) existing.set(child.title, child.number);
+  }
+
+  for (const { key, title, body } of ordered) {
+    if (Object.hasOwn(filed.tasks, key)) continue;
+    const number = existing.get(title) ?? issueNumberOf(await tracker.createChild(epicId, title, body), key);
+    filed = { ...filed, tasks: { ...filed.tasks, [key]: number } };
+    await saveFiled(dir, filed);
+  }
+
+  const rows = ordered.map(({ key, blockedBy }) => ({
+    key,
+    issue: filed.tasks[key],
+    blockedBy: blockedBy.map((ref) => resolveRef(ref, filed.tasks)),
+  }));
+
+  for (const { issue, blockedBy } of rows) {
+    for (const blocker of blockedBy) {
+      const pair = `${issue}<-${blocker}`;
+      if (filed.blocks.includes(pair)) continue;
+      await tracker.block(String(issue), String(blocker));
+      filed = { ...filed, blocks: [...filed.blocks, pair] };
+      await saveFiled(dir, filed);
+    }
+  }
+
+  log(formatTable(rows));
+  return rows;
+}
+
+async function main([command, n, ...extra]) {
+  if (!['validate', 'file'].includes(command) || extra.length) throw new Error(USAGE);
+  if (!EPIC_NUMBER.test(n ?? '')) throw new Error(`epic number must be a positive integer, got "${n ?? ''}". ${USAGE}`);
+  if (command === 'validate') {
+    const { tasks } = await validateEpic(n);
+    process.stdout.write(`plan for epic #${n} is valid: ${tasks.length} task${tasks.length === 1 ? '' : 's'}\n`);
+    return;
+  }
+  await fileEpic(n, { tracker: await loadTracker() });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch((err) => {
+    console.error(err.stderr?.trim() || err.message);
+    process.exit(1);
+  });
+}
