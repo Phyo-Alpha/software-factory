@@ -29,6 +29,24 @@
   .stat b { display: block; font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
   .stat.alert b { color: var(--human); }
 
+  #epics { display: flex; gap: 10px; padding: 16px 24px 0; overflow-x: auto; }
+  #epics[hidden] { display: none; }
+  .epic { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; min-width: 200px; max-width: 320px; text-align: left;
+          background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+          cursor: pointer; font: inherit; transition: border-color .15s; }
+  .epic:hover { border-color: #3a414c; }
+  .epic:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+  .epic-head { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .epic-id { font: 11px var(--mono); color: var(--faint); }
+  .epic-stage { font: 11px var(--mono); color: var(--muted); }
+  .epic-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .epic-chip { font: 600 10.5px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px solid currentColor; }
+  .chip-merged { color: var(--pass); }
+  .chip-needs-human { color: var(--human); }
+  .chip-building { color: var(--active); }
+  .chip-blocked { color: var(--changes); }
+  .chip-queued { color: var(--faint); }
+
   main { display: grid; grid-template-columns: repeat(8, minmax(160px, 1fr)); gap: 10px; padding: 20px 24px; overflow-x: auto; }
   .col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 60vh; display: flex; flex-direction: column; }
   .col h2 { display: flex; justify-content: space-between; margin: 0; padding: 12px 14px; font-size: 12px; font-weight: 600;
@@ -109,6 +127,8 @@
   <div class="live" id="live"><span class="dot"></span><span id="live-text">connecting…</span></div>
 </header>
 
+<section id="epics" aria-label="Epics" hidden></section>
+
 <main id="board"></main>
 
 <aside id="drawer" aria-hidden="true">
@@ -120,7 +140,9 @@
   <article id="d-body"></article>
 </aside>
 
-<script>
+<script type="module">
+import { esc, epicsStripHtml } from './dashboard-epics.mjs';
+
 // Columns; a column can hold several stages (Done = merged + rejected).
 const STAGES = [
   ['intake', 'Intake', ['intake']], ['spec', 'Spec', ['spec']], ['build', 'Build', ['build']],
@@ -131,10 +153,12 @@ const REVIEWERS = [['security', 'SEC'], ['ux', 'UX'], ['ui', 'UI'], ['code', 'CO
 const TERMINAL = new Set(['merged', 'needs-human', 'rejected']);
 const safeUrl = (u) => (/^https:\/\/github\.com\//.test(u ?? '') ? u : null);
 const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let jobs = [];
+let epics = [];
+let lastStrip = '';
 let openJob = null;
+let openEpic = null;
 let openFile = null;
 let lastFiles = '';
 
@@ -165,7 +189,16 @@ function card(job) {
   </button>`;
 }
 
+function renderEpics() {
+  const strip = epicsStripHtml(epics, jobs);
+  if (strip === lastStrip) return; // unchanged: keep the buttons (and keyboard focus) in place
+  lastStrip = strip;
+  $('#epics').innerHTML = strip;
+  $('#epics').hidden = strip === '';
+}
+
 function render() {
+  renderEpics();
   const board = $('#board');
   if (jobs.length === 0) {
     board.innerHTML = `<div class="empty">No jobs yet. In Claude Code run <code>/factory &lt;feature&gt;</code> or <code>/factory next</code>.</div>`;
@@ -194,15 +227,18 @@ async function poll() {
   const live = $('#live');
   try {
     const res = await fetch('board.json', { cache: 'no-store' });
-    if (res.status === 404) { jobs = []; live.className = 'live ok'; $('#live-text').textContent = 'live · no board yet'; }
+    if (res.status === 404) { jobs = []; epics = []; live.className = 'live ok'; $('#live-text').textContent = 'live · no board yet'; }
     else {
       if (!res.ok) throw new Error(res.status);
-      jobs = ((await res.json()).jobs ?? []).slice().sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+      const data = await res.json();
+      jobs = (data.jobs ?? []).slice().sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+      epics = Array.isArray(data.epics) ? data.epics : [];
       live.className = 'live ok';
       $('#live-text').textContent = `live · ${new Date().toLocaleTimeString()}`;
     }
     render();
     if (openJob) await refreshDrawer();
+    if (openEpic) await refreshEpicDrawer();
   } catch {
     live.className = 'live err';
     $('#live-text').textContent = 'board unreachable, is serve.mjs running?';
@@ -289,27 +325,67 @@ async function refreshDrawer() {
   if (openFile) await showFile(openFile, true);
 }
 
+// Static path the drawer reads files from: the open job's folder or the open epic's.
+const drawerBase = () => (openEpic ? `epics/${openEpic}` : `jobs/${encodeURIComponent(openJob)}`);
+
 async function showFile(file, quiet = false) {
   openFile = file;
   document.querySelectorAll('#d-nav button').forEach((b) => b.setAttribute('aria-current', String(b.dataset.file === file)));
-  const res = await fetch(`jobs/${encodeURIComponent(openJob)}/${file.split('/').map(encodeURIComponent).join('/')}`, { cache: 'no-store' });
+  const res = await fetch(`${drawerBase()}/${file.split('/').map(encodeURIComponent).join('/')}`, { cache: 'no-store' });
   const html = res.ok ? markdown(await res.text()) : '<p>File not available.</p>';
   if (!quiet || $('#d-body').dataset.src !== html) { $('#d-body').innerHTML = html; $('#d-body').dataset.src = html; }
 }
 
-function openDrawer(id) {
-  openJob = id; openFile = null; lastFiles = '';
+// Epic drawer: only ever lists plan.md (see /api/epic-files).
+async function refreshEpicDrawer() {
+  const n = openEpic;
+  const epic = epics.find((e) => e?.number === n);
+  $('#d-title').textContent = `#${n} ${epic?.title ?? ''}`.trim();
+  $('#d-sub').textContent = `epic #${n} · ${epic?.stage ?? 'not on the board'}`;
+  $('#d-links').textContent = '';
+  const res = await fetch(`api/epic-files?epic=${n}`, { cache: 'no-store' });
+  const { files = [] } = res.ok ? await res.json() : {};
+  if (openEpic !== n) return; // the drawer moved on while we waited
+  const key = files.join('|');
+  if (key !== lastFiles) {
+    lastFiles = key;
+    $('#d-nav').innerHTML = '<div class="group">Epic</div>' + (files.map((f) =>
+      `<button data-file="${esc(f)}" aria-current="${f === openFile}">${esc(f)}</button>`).join('') || '<div class="group">no files yet</div>');
+    if (!files.length) {
+      openFile = null;
+      $('#d-body').innerHTML = '<p>No plan yet</p>';
+      $('#d-body').dataset.src = '';
+      return;
+    }
+    if (!openFile) return showFile(files[0]);
+  }
+  if (openFile) await showFile(openFile, true);
+}
+
+function showDrawer() {
+  openFile = null;
   $('#d-body').innerHTML = ''; $('#d-nav').innerHTML = '';
   $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
-  refreshDrawer();
   $('#d-close').focus();
 }
+function openDrawer(id) {
+  openJob = id; openEpic = null; lastFiles = '';
+  showDrawer();
+  refreshDrawer();
+}
+function openEpicDrawer(n) {
+  if (!Number.isInteger(n) || n < 1) return;
+  openEpic = n; openJob = null; lastFiles = null;
+  showDrawer();
+  refreshEpicDrawer();
+}
 function closeDrawer() {
-  openJob = null;
+  openJob = null; openEpic = null;
   $('#drawer').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true');
 }
 
 $('#board').addEventListener('click', (e) => { const c = e.target.closest('.card'); if (c) openDrawer(c.dataset.id); });
+$('#epics').addEventListener('click', (e) => { const b = e.target.closest('[data-epic]'); if (b) openEpicDrawer(Number(b.dataset.epic)); });
 $('#d-nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showFile(b.dataset.file); });
 $('#d-close').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });

@@ -2,6 +2,7 @@
 // Files an approved epic plan as tracker sub-issues, the same way every time.
 //   node factory/epic.mjs validate <n>   check factory/epics/<n>/plan.md (no tracker calls)
 //   node factory/epic.mjs file <n>       create sub-issues in dependency order, add blocked-by links
+//   node factory/epic.mjs board <n> <stage>  upsert epic n into factory/board.json "epics" (dashboard)
 //
 // `file` is idempotent: factory/epics/<n>/filed.json records each task and link as
 // soon as it exists, and a child whose exact title is already under the epic is
@@ -12,7 +13,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTracker } from './tracker/index.mjs';
 
-const USAGE = 'usage: node factory/epic.mjs validate <n> | file <n>';
+const USAGE = 'usage: node factory/epic.mjs validate <n> | file <n> | board <n> <stage>';
+const BOARD_STAGES = ['planning', 'awaiting-approval', 'filed'];
+const BOARD_FILE = fileURLToPath(new URL('./board.json', import.meta.url));
 const JSON_BLOCK = /^```json[^\S\r\n]*\r?\n([\s\S]*?)^```[^\S\r\n]*$/gm;
 const ISSUE_REF = /^#[1-9]\d*$/;
 const EPIC_NUMBER = /^[1-9]\d*$/;
@@ -222,13 +225,102 @@ export async function fileEpic(n, { tracker, dir = epicDir(n), log = (text) => p
   return rows;
 }
 
-export async function updateBoardEpic() {
-  throw new Error('not implemented');
+function assertEpicNumber(n) {
+  if (!EPIC_NUMBER.test(String(n ?? ''))) throw new Error(`epic number must be a positive integer, got "${n ?? ''}". ${USAGE}`);
+}
+
+function assertBoardStage(stage) {
+  if (!BOARD_STAGES.includes(stage)) {
+    throw new Error(`stage must be one of ${BOARD_STAGES.join(' | ')}, got "${stage ?? ''}". ${USAGE}`);
+  }
+}
+
+async function readOptional(file) {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function epicTitle(n, dir) {
+  const heading = (await readOptional(join(dir, 'epic.md')))?.match(/^#{1,6}[^\S\r\n]+(.+?)[^\S\r\n]*$/m);
+  const title = heading?.[1].replace(new RegExp(`^#${n}\\s+`), '');
+  return title || `Epic #${n}`;
+}
+
+// The board is a display aid: a missing or invalid plan.md / filed.json gives empty data, never an error.
+const planTasks = (n, dir) => validateEpic(n, { dir }).then(({ tasks }) => tasks, () => []);
+const filedTasks = (dir) => loadFiled(dir).then(({ tasks }) => tasks, () => ({}));
+
+async function boardTasks(n, stage, dir) {
+  if (stage === 'planning') return [];
+  const tasks = await planTasks(n, dir);
+  const filed = stage === 'filed' ? await filedTasks(dir) : {};
+  return tasks.map(({ key, title, blockedBy }) => ({
+    key,
+    number: isIssueNumber(filed[key]) ? filed[key] : null,
+    title,
+    blockedBy: blockedBy.map((ref) => resolveRef(ref, filed)).filter(isIssueNumber),
+  }));
+}
+
+async function readBoard(boardFile) {
+  const raw = await readOptional(boardFile);
+  if (raw === null) return { jobs: [] };
+  const fix = `fix ${boardFile} by hand (it must look like { "jobs": [], "epics": [] }) and re-run`;
+  let board;
+  try {
+    board = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`board.json is not valid JSON (${err.message}): ${fix}`);
+  }
+  if (!isObject(board) || (board.epics !== undefined && !Array.isArray(board.epics))) {
+    throw new Error(`board.json must be an object with an optional "epics" array: ${fix}`);
+  }
+  return board;
+}
+
+/**
+ * Upserts epic `n` into board.json's `epics` array (keyed by `number`) for the
+ * dashboard. Only `epics` changes; `jobs` and every other key are kept as they are.
+ * A missing or invalid plan.md gives `tasks: []`. A malformed board.json throws
+ * before anything is written.
+ * @param {number|string} n epic number
+ * @param {'planning'|'awaiting-approval'|'filed'} stage
+ * @param {{ boardFile?: string, dir?: string, now?: () => Date|string }} [options]
+ * @returns {Promise<object>} the entry that was written
+ */
+export async function updateBoardEpic(n, stage, { boardFile = BOARD_FILE, dir, now = () => new Date() } = {}) {
+  assertEpicNumber(n);
+  assertBoardStage(stage);
+  const number = Number(n);
+  const epicFolder = dir ?? epicDir(number);
+  const board = await readBoard(boardFile);
+  const entry = {
+    number,
+    title: await epicTitle(number, epicFolder),
+    stage,
+    tasks: await boardTasks(number, stage, epicFolder),
+    updated: new Date(now()).toISOString(),
+  };
+  const epics = board.epics ?? [];
+  const index = epics.findIndex((e) => e?.number === number);
+  const nextEpics = index === -1 ? [...epics, entry] : epics.map((e, i) => (i === index ? entry : e));
+  await writeFile(boardFile, `${JSON.stringify({ ...board, epics: nextEpics }, null, 2)}\n`);
+  return entry;
 }
 
 async function main([command, n, ...extra]) {
+  if (command === 'board') {
+    if (extra.length > 1) throw new Error(USAGE);
+    const entry = await updateBoardEpic(n, extra[0]);
+    process.stdout.write(`board: epic #${entry.number} is ${entry.stage} (${entry.tasks.length} task${entry.tasks.length === 1 ? '' : 's'})\n`);
+    return;
+  }
   if (!['validate', 'file'].includes(command) || extra.length) throw new Error(USAGE);
-  if (!EPIC_NUMBER.test(n ?? '')) throw new Error(`epic number must be a positive integer, got "${n ?? ''}". ${USAGE}`);
+  assertEpicNumber(n);
   if (command === 'validate') {
     const { tasks } = await validateEpic(n);
     process.stdout.write(`plan for epic #${n} is valid: ${tasks.length} task${tasks.length === 1 ? '' : 's'}\n`);
