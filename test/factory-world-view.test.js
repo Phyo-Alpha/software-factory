@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { ROLES, LOCATIONS, deriveWorld } from '../factory/world/model.mjs';
 import { SPRITES } from '../factory/world/sprites.mjs';
 import {
-  layout, hitTest, mountWorld, drawScene, sceneParams, initialAnimations, WALK_MS,
+  layout, hitTest, mountWorld, drawScene, sceneParams, initialAnimations, heroLabelBox, WALK_MS,
 } from '../factory/world/view.mjs';
 
 const DASHBOARD_HTML = new URL('../factory/dashboard.html', import.meta.url);
@@ -28,9 +28,12 @@ const distance = (d, locationId) => {
   const loc = LOCATIONS[locationId];
   return Math.hypot(c.x - loc.x, c.y - loc.y);
 };
-const assertNear = (d, locationId, label = d.key) => {
+const NEAR = 40;
+// Crowded clusters (resting heroes, merged quests at the tavern) may spread up to 80 units (job 016).
+const CROWD_NEAR = 80;
+const assertNear = (d, locationId, label = d.key, max = NEAR) => {
   assert.ok(d, `${label} missing`);
-  assert.ok(distance(d, locationId) <= 40, `${label} is ${distance(d, locationId).toFixed(1)} from ${locationId}`);
+  assert.ok(distance(d, locationId) <= max, `${label} is ${distance(d, locationId).toFixed(1)} from ${locationId}`);
 };
 const ofKind = (drawables, kind) => drawables.filter((d) => d.kind === kind);
 const NON_ORCHESTRATOR = ROLES.filter((r) => r.role !== 'orchestrator');
@@ -176,7 +179,7 @@ describe('AC3 layout', () => {
       assert.equal(d.label, `${hero.name} the ${hero.cls}`);
       assert.equal(d.role, hero.role);
       assert.equal(d.questId, hero.questId);
-      assertNear(d, hero.location);
+      assertNear(d, hero.location, d.key, CROWD_NEAR);
     }
   });
 
@@ -206,7 +209,7 @@ describe('AC3 layout', () => {
     const ids = quests.map((q) => q.questId);
     assert.deepEqual(ids.filter((id) => id.startsWith('m')), merged.slice(-8).map((j) => j.id));
     assert.ok(ids.includes('x-build'));
-    for (const q of quests.filter((d) => d.questId.startsWith('m'))) assertNear(q, 'tavern');
+    for (const q of quests.filter((d) => d.questId.startsWith('m'))) assertNear(q, 'tavern', q.key, CROWD_NEAR);
   });
 
   test('a build-stage quest gets a round banner', () => {
@@ -243,7 +246,7 @@ describe('AC3 layout', () => {
     const seal = byKey(drawables, 'seal:004-merged');
     assert.equal(seal.kind, 'mark');
     assert.equal(seal.label, 'seal');
-    assertNear(seal, 'tavern');
+    assertNear(seal, 'tavern', seal.key, CROWD_NEAR);
     const torn = byKey(drawables, 'torn:005-rejected');
     assert.equal(torn.kind, 'mark');
     assert.equal(torn.label, 'torn');
@@ -265,7 +268,7 @@ describe('AC3 layout', () => {
   test('a night world puts resting heroes at the tavern', () => {
     const night = new Date(2020, 0, 15, 22, 0);
     const drawables = layout(worldOf([], night), { now: night, seed: 3 });
-    for (const r of NON_ORCHESTRATOR) assertNear(byKey(drawables, `hero:${r.role}`), 'tavern');
+    for (const r of NON_ORCHESTRATOR) assertNear(byKey(drawables, `hero:${r.role}`), 'tavern', r.role, CROWD_NEAR);
   });
 
   test('never throws on a bad world and still draws the places', () => {
@@ -282,7 +285,7 @@ describe('AC3 layout', () => {
 describe('AC4 empty board and determinism', () => {
   test('an empty board puts every non-orchestrator hero at the campfire and shows the empty text', () => {
     const drawables = layout(deriveWorld({ jobs: [] }, { now: DAY }));
-    for (const r of NON_ORCHESTRATOR) assertNear(byKey(drawables, `hero:${r.role}`), 'campfire');
+    for (const r of NON_ORCHESTRATOR) assertNear(byKey(drawables, `hero:${r.role}`), 'campfire', r.role, CROWD_NEAR);
     const texts = drawables.filter((d) => d.key === 'empty');
     assert.equal(texts.length, 1);
     assert.equal(texts[0].kind, 'text');
@@ -381,10 +384,12 @@ describe('AC6 drawScene', () => {
     assert.equal(callsOf(calls, 'drawImage').length, 0);
     const places = ofKind(drawables, 'place');
     const heroes = ofKind(drawables, 'hero');
-    assert.ok(callsOf(calls, 'strokeRect').length >= places.length + heroes.length);
+    const boxedPlaces = places.filter((d) => SPRITES[d.key].file !== null);
+    assert.ok(callsOf(calls, 'strokeRect').length >= boxedPlaces.length + heroes.length);
     const texts = textsOf(calls);
-    for (const d of [...places, ...heroes]) assert.ok(texts.includes(d.label), `missing ${d.label}`);
-    for (const d of drawables.filter((x) => x.kind !== 'place')) assert.ok(texts.includes(d.label), `missing ${d.key}`);
+    const drawnText = (d) => (d.kind === 'hero' ? heroLabelBox(d).text : d.label);
+    for (const d of [...places, ...heroes]) assert.ok(texts.includes(drawnText(d)), `missing ${drawnText(d)}`);
+    for (const d of drawables.filter((x) => x.kind !== 'place')) assert.ok(texts.includes(drawnText(d)), `missing ${d.key}`);
     assert.ok(texts.includes('round 2'));
     assert.ok(texts.includes('!'));
     assert.ok(texts.includes('torn'));
@@ -567,6 +572,7 @@ function heroBox(calls, label) {
 }
 
 describe('mountWorld', () => {
+  const BRANN = 'Brann'; // drawn hero label: the name only (job 016); the full label is the hover title
   const day = new Date(2020, 0, 15, 12, 0);
   const builderAt = (stage) => byKey(layout(deriveWorld({ jobs: [job('a', stage)] }, { now: day }), { seed: 9 }), 'hero:builder');
 
@@ -578,7 +584,7 @@ describe('mountWorld', () => {
     assert.equal(dom.canvas.height, 540);
     assert.ok(callsOf(dom.calls, 'setTransform').some((c) => c.slice(1).join() === '2,0,0,2,0,0'));
     world.update({ jobs: [job('a', 'build')] });
-    assert.ok(textsOf(dom.calls).includes('Brann the Smith'));
+    assert.ok(textsOf(dom.calls).includes(BRANN));
     assert.ok(dom.images.length > 0);
     assert.ok(dom.images.every((img) => /\/world\/art\/[a-z0-9-]+\.png$/.test(img.src)));
   });
@@ -638,7 +644,7 @@ describe('mountWorld', () => {
     world.update({ jobs: [job('a', 'checks')] });
     assert.equal(dom.frames.size, 0);
     const target = builderAt('checks');
-    assert.deepEqual(heroBox(dom.calls, 'Brann the Smith'), { x: target.x, y: target.y });
+    assert.deepEqual(heroBox(dom.calls, BRANN), { x: target.x, y: target.y });
     const before = dom.draws();
     dom.images[0].onload();
     dom.fire(dom.buckets.window, 'resize');
@@ -686,7 +692,7 @@ describe('mountWorld', () => {
     dom.clock.t = 2000;
     world.update({ jobs: [job('a', 'checks')] });
     dom.runFrame(2000 + WALK_MS / 2);
-    const mid = heroBox(dom.calls, 'Brann the Smith');
+    const mid = heroBox(dom.calls, BRANN);
     assert.ok(Math.abs(mid.x - (from.x + to.x) / 2) < 1e-6, `mid x ${mid.x}`);
     assert.ok(Math.abs(mid.y - (from.y + to.y) / 2) < 1e-6, `mid y ${mid.y}`);
     const before = dom.draws();
@@ -694,7 +700,7 @@ describe('mountWorld', () => {
     assert.equal(dom.draws(), before, 'a frame less than 33 ms later is skipped');
     assert.equal(dom.frames.size, 1, 'the loop keeps running');
     dom.runFrame(2000 + WALK_MS + 100);
-    assert.deepEqual(heroBox(dom.calls, 'Brann the Smith'), { x: to.x, y: to.y });
+    assert.deepEqual(heroBox(dom.calls, BRANN), { x: to.x, y: to.y });
   });
 
   test('the loop stops while hidden and resumes on visibilitychange', () => {
@@ -778,5 +784,221 @@ describe('mountWorld', () => {
     const world = mountWorld(dom.root, { seed: null, now: null });
     world.update({ jobs: [] });
     assert.ok(textsOf(dom.calls).includes(EMPTY_TEXT));
+  });
+});
+
+// ---------- job 016: an uncrowded idle village ----------
+
+const NIGHT = new Date(2020, 0, 15, 22, 0);
+const SEEDS = [0, 1, 7, -5, 2147483647];
+const SCENE = { w: 480, h: 270 };
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const inScene = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= SCENE.w && r.y + r.h <= SCENE.h;
+const fmt = (r) => `${r.x},${r.y} ${r.w}x${r.h}`;
+const MERGED_JOBS = Array.from({ length: 11 }, (_, i) => job(`m${String(i).padStart(2, '0')}`, 'merged'));
+
+/** deriveWorld output with every hero moved to `location` (layout reads only the hero fields). */
+function crowdAt(jobs, now, location) {
+  const world = worldOf(jobs, now);
+  return Object.freeze({ ...world, heroes: Object.freeze(world.heroes.map((h) => Object.freeze({ ...h, location }))) });
+}
+
+const FIXTURES = [
+  { name: '(a) 11 heroes at the tavern + 8 merged', world: crowdAt(MERGED_JOBS, DAY, 'tavern'), now: DAY },
+  { name: '(b) 11 heroes at the campfire + 8 merged', world: crowdAt(MERGED_JOBS, DAY, 'campfire'), now: DAY },
+  { name: '(c) empty board by day', world: worldOf([], DAY), now: DAY },
+  { name: '(d) empty board at night', world: worldOf([], NIGHT), now: NIGHT },
+];
+const FIXTURES_AC2 = [
+  ...FIXTURES,
+  { name: '(b) at night', world: crowdAt(MERGED_JOBS, NIGHT, 'campfire'), now: NIGHT },
+];
+const eachScene = (fixtures, fn) => {
+  for (const f of fixtures) {
+    for (const seed of SEEDS) fn(layout(f.world, { now: f.now, seed }), `${f.name} seed ${seed}`, f);
+  }
+};
+
+/** Quest rect + seal rect + a 14x4 id strip centred under the quest, as one bounding rect. */
+function footprint(drawables, quest) {
+  const seal = byKey(drawables, `seal:${quest.questId}`);
+  const strip = { x: quest.x + quest.w / 2 - 7, y: quest.y + quest.h, w: 14, h: 4 };
+  const parts = [quest, strip, ...(seal ? [seal] : [])];
+  const x = Math.min(...parts.map((r) => r.x));
+  const y = Math.min(...parts.map((r) => r.y));
+  return {
+    x, y,
+    w: Math.max(...parts.map((r) => r.x + r.w)) - x,
+    h: Math.max(...parts.map((r) => r.y + r.h)) - y,
+  };
+}
+
+describe('job 016 AC1 hero labels and sprites never overlap', () => {
+  test('heroLabelBox gives a frozen, legible box under a hero and null for anything else', () => {
+    const drawables = layout(worldOf([], DAY), { now: DAY, seed: 7 });
+    for (const d of ofKind(drawables, 'hero')) {
+      const box = heroLabelBox(d);
+      assert.ok(Object.isFrozen(box), `${d.key} box frozen`);
+      assert.deepEqual(Object.keys(box).sort(), ['h', 'text', 'w', 'x', 'y']);
+      const name = d.label.slice(0, d.label.indexOf(' the '));
+      assert.ok(box.text === d.label || box.text === name, `${d.key} text ${box.text}`);
+      assert.ok(box.h >= 4, `${d.key} font ${box.h}`);
+      assert.ok(box.w >= 0.5 * box.h * box.text.length, `${d.key} squeezed: ${box.w} for ${box.text}`);
+      assert.ok(box.y >= d.y + d.h, `${d.key} label sits under the sprite`);
+    }
+    for (const d of drawables.filter((x) => x.kind !== 'hero')) assert.equal(heroLabelBox(d), null, d.key);
+    for (const bad of [null, undefined, 7, 'hero', {}, { kind: 'hero' }]) assert.equal(heroLabelBox(bad), null);
+  });
+
+  test('drawScene draws each hero label once, exactly into its heroLabelBox', () => {
+    eachScene(FIXTURES, (drawables, name) => {
+      const { ctx, calls } = fakeCtx();
+      drawScene(ctx, drawables, new Map());
+      for (const d of ofKind(drawables, 'hero')) {
+        const box = heroLabelBox(d);
+        const matching = callsOf(calls, 'fillText').filter((c) => c[1] === box.text);
+        assert.equal(matching.length, 1, `${name}: ${d.key} label drawn ${matching.length} times`);
+        const [, , x, y, maxWidth] = matching[0];
+        assert.equal(x, box.x + box.w / 2, `${name}: ${d.key} label x`);
+        assert.equal(y, box.y, `${name}: ${d.key} label y`);
+        assert.ok(maxWidth <= box.w, `${name}: ${d.key} maxWidth ${maxWidth} > ${box.w}`);
+      }
+    });
+  });
+
+  test('no two hero sprites, no two hero labels and no label on another hero overlap', () => {
+    eachScene(FIXTURES, (drawables, name) => {
+      const heroes = ofKind(drawables, 'hero');
+      assert.equal(heroes.length, ROLES.length, name);
+      for (const a of heroes) {
+        for (const b of heroes) {
+          if (a === b) continue;
+          assert.ok(!overlaps(a, b), `${name}: sprites ${a.key} ${fmt(a)} and ${b.key} ${fmt(b)}`);
+          assert.ok(!overlaps(heroLabelBox(a), heroLabelBox(b)), `${name}: labels ${a.key} and ${b.key}`);
+          assert.ok(!overlaps(heroLabelBox(a), b), `${name}: label ${a.key} on sprite ${b.key}`);
+        }
+      }
+    });
+  });
+
+  test('hovering a hero shows its full label as the canvas title, anything else clears it', () => {
+    const dom = fakeDom({ stored: { 'factory.animations': 'off' } });
+    const day = new Date(2020, 0, 15, 12, 0);
+    const world = mountWorld(dom.root, { seed: 9, now: day });
+    const jobs = [job('a', 'merged')];
+    world.update({ jobs });
+    const drawables = layout(deriveWorld({ jobs }, { now: day }), { seed: 9 });
+    const move = (p) => dom.fire(dom.buckets.canvas, 'mousemove', { clientX: 10 + p.x * 2, clientY: 20 + p.y * 2 });
+    for (const hero of ofKind(drawables, 'hero')) {
+      move(centre(hero));
+      assert.equal(dom.canvas.title, hero.label, hero.key);
+    }
+    move(centre(byKey(drawables, 'quest:a')));
+    assert.equal(dom.canvas.title, '', 'a quest is not a hero');
+    move(centre(byKey(drawables, 'hero:planner')));
+    move({ x: 0.5, y: 0.5 });
+    assert.equal(dom.canvas.title, '', 'empty ground');
+    world.destroy();
+    assert.equal(dom.live(dom.buckets.canvas), 0);
+  });
+});
+
+describe('job 016 AC2 merged quests sit apart from heroes', () => {
+  test('merged quest footprints miss every hero and each other, near the tavern', () => {
+    eachScene(FIXTURES_AC2, (drawables, name) => {
+      const heroes = ofKind(drawables, 'hero');
+      const merged = ofKind(drawables, 'quest').filter((q) => byKey(drawables, `seal:${q.questId}`));
+      const feet = merged.map((q) => [q, footprint(drawables, q)]);
+      for (const [q, foot] of feet) {
+        for (const h of heroes) {
+          assert.ok(!overlaps(foot, h), `${name}: ${q.key} ${fmt(foot)} on sprite ${h.key} ${fmt(h)}`);
+          assert.ok(!overlaps(foot, heroLabelBox(h)), `${name}: ${q.key} on label ${h.key}`);
+        }
+        for (const [other, otherFoot] of feet) {
+          if (other !== q) assert.ok(!overlaps(foot, otherFoot), `${name}: ${q.key} on ${other.key}`);
+        }
+        assertNear(q, 'tavern', `${name}: ${q.key}`, CROWD_NEAR);
+        assertNear(byKey(drawables, `seal:${q.questId}`), 'tavern', `${name}: seal ${q.questId}`, CROWD_NEAR);
+      }
+    });
+  });
+
+  test('the crowded fixtures really show 8 merged quests', () => {
+    const drawables = layout(FIXTURES[0].world, { now: DAY, seed: 0 });
+    assert.equal(ofKind(drawables, 'quest').length, 8);
+  });
+});
+
+describe('job 016 AC3 inside the scene, clickable and deterministic', () => {
+  test('every rect and hero label is inside the scene, heroes stay within 80 of their location', () => {
+    eachScene(FIXTURES, (drawables, name, f) => {
+      for (const d of drawables) {
+        assert.ok(inScene(d), `${name}: ${d.key} outside: ${fmt(d)}`);
+        if (d.kind === 'hero') assert.ok(inScene(heroLabelBox(d)), `${name}: ${d.key} label outside`);
+      }
+      for (const hero of f.world.heroes) {
+        assertNear(byKey(drawables, `hero:${hero.role}`), hero.location, `${name}: ${hero.role}`, CROWD_NEAR);
+      }
+    });
+  });
+
+  test('hitTest at the centre of each hero and quest returns it', () => {
+    eachScene(FIXTURES, (drawables, name) => {
+      for (const d of drawables.filter((x) => x.kind === 'hero' || x.kind === 'quest')) {
+        const c = centre(d);
+        assert.equal(hitTest(drawables, c.x, c.y)?.key, d.key, `${name}: ${d.key}`);
+      }
+    });
+  });
+
+  test('the same world, now and seed still give deep-equal output', () => {
+    for (const f of FIXTURES) {
+      for (const seed of SEEDS) assert.deepEqual(layout(f.world, { now: f.now, seed }), layout(f.world, { now: f.now, seed }));
+    }
+  });
+});
+
+describe('job 016 AC5 drawn fallbacks replace the grey boxes', () => {
+  const FALLBACK_KEYS = ['place:gate', 'place:camp', 'place:scriptorium', 'place:studio', 'prop:wax-seal', 'prop:zzz'];
+  const busy = [job('m', 'merged'), job('s', 'build', { updated: ago(42 * MINUTE) })];
+  /** The drawable that uses a sprite key: a place, a seal mark or a zzz mark. */
+  const drawableFor = (key) => {
+    const drawables = scene(busy);
+    if (key === 'prop:wax-seal') return byKey(drawables, 'seal:m');
+    if (key === 'prop:zzz') return byKey(drawables, 'zzz:builder');
+    return byKey(drawables, key);
+  };
+  const drawOnly = (d) => {
+    const { ctx, calls } = fakeCtx();
+    drawScene(ctx, [d], new Map());
+    return calls.slice(1); // skip the background fill
+  };
+
+  // Keys that gained upstream art (AC4) draw their image instead, so only fileless keys need a shape.
+  for (const key of FALLBACK_KEYS.filter((k) => SPRITES[k].file === null)) {
+    test(`${key} without a file is a drawn shape, not a placeholder box`, () => {
+      const d = drawableFor(key);
+      assert.ok(d, `${key}: no drawable`);
+      const calls = drawOnly(d);
+      assert.equal(callsOf(calls, 'strokeRect').length, 0, `${key}: placeholder strokeRect`);
+      assert.ok(callsOf(calls, 'beginPath').length >= 1, `${key}: no beginPath`);
+      assert.ok(callsOf(calls, 'fill').length + callsOf(calls, 'stroke').length >= 1, `${key}: nothing filled or stroked`);
+      if (key.startsWith('place:')) assert.ok(textsOf(calls).includes(d.label), `${key}: label ${d.label}`);
+      if (key === 'prop:wax-seal') {
+        const names = calls.map((c) => c[0]);
+        const arc = names.indexOf('arc');
+        assert.ok(arc >= 0 && names.indexOf('fill', arc) > arc, 'seal: arc then fill');
+      }
+      if (key === 'prop:zzz') {
+        assert.ok(textsOf(calls).filter((text) => text === 'z' || text === 'Z').length >= 2, 'zzz: staggered z glyphs');
+      }
+    });
+  }
+
+  test('a sprite with a file but no ready image still gets the labelled placeholder box', () => {
+    const d = byKey(scene([]), 'place:castle');
+    const calls = drawOnly(d);
+    assert.equal(callsOf(calls, 'strokeRect').length, 1);
+    assert.ok(textsOf(calls).includes(d.label));
   });
 });
