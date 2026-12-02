@@ -146,6 +146,7 @@ describe('AC2 parsing and junk', () => {
     const jobs = [
       null, 'string', 42, [], { stage: 'build' }, job('', 'build'), job(7, 'build'),
       job('005-x', undefined), job('006-y', 'launch'), { ...job('007-z', 'build'), stage: null },
+      job('010-arr', ['build']), job('011-num', 5), job('012-proto', '__proto__'), job('013-ctor', 'constructor'),
       job('008-ok', 'spec'), job('009-ok', 'merged'),
     ];
     const w = world(jobs);
