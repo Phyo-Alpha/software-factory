@@ -162,6 +162,34 @@ const freezeHero = (r, fields) => Object.freeze({
 });
 
 /**
+ * One hero. The Guild master follows the active job and never sleeps. Every other hero
+ * holds the newest non-terminal quest whose stage needs it, or rests.
+ */
+function deriveHero(r, { active, activeJobId, nowMs, activityMs, restingPlace }) {
+  if (r.role === 'orchestrator') {
+    return freezeHero(r, activeJobId === null ? {} : { state: 'working', questId: activeJobId });
+  }
+  const wanted = active.filter((e) => STAGES[e.quest.stage].holders.includes(r.role));
+  const held = newest(wanted);
+  if (held === null) return freezeHero(r, { location: restingPlace });
+  const idleMinutes = idleMinutesOf(held, nowMs, activityMs);
+  const asleep = idleMinutes !== null && idleMinutes >= IDLE_SLEEP_MINUTES;
+  const stage = STAGES[held.quest.stage];
+  return freezeHero(r, {
+    state: asleep ? 'sleeping' : 'working',
+    location: stage.atHome ? r.home : stage.location,
+    questId: held.quest.id,
+    idleMinutes: asleep ? idleMinutes : 0,
+    badge: wanted.length > 1 ? 'II' : null,
+  });
+}
+
+// Holders come from the heroes, in ROLES order, so the two always agree.
+const holdersOf = (questId, heroes) => Object.freeze(
+  heroes.filter((h) => h.role !== 'orchestrator' && h.questId === questId).map((h) => h.role),
+);
+
+/**
  * Derives the village from a board. Never throws and never mutates `board`.
  * @param {{ jobs?: object[] } | null} board
  * @param {{ now?: Date, lastActivityAt?: string }} [options] `now` is injected; the module never reads the clock.
@@ -170,33 +198,16 @@ const freezeHero = (r, fields) => Object.freeze({
 export function deriveWorld(board, { now, lastActivityAt } = {}) {
   const entries = normaliseJobs(board);
   const active = entries.filter((e) => !isTerminal(e.quest.stage));
-  const activeJobId = newest(active)?.quest.id ?? null;
-  const nowMs = isValidDate(now) ? now.getTime() : NaN;
-  const activityMs = toMs(lastActivityAt);
-  const restingPlace = isNight(now) ? 'tavern' : 'campfire';
-
-  const holdersById = new Map(entries.map((e) => [e.quest.id, []]));
-  const heroes = ROLES.map((r) => {
-    if (r.role === 'orchestrator') {
-      return freezeHero(r, activeJobId === null ? {} : { state: 'working', questId: activeJobId });
-    }
-    const wanted = active.filter((e) => STAGES[e.quest.stage].holders.includes(r.role));
-    const held = newest(wanted);
-    if (held === null) return freezeHero(r, { location: restingPlace });
-    holdersById.get(held.quest.id).push(r.role);
-    const idleMinutes = idleMinutesOf(held, nowMs, activityMs);
-    const asleep = idleMinutes !== null && idleMinutes >= IDLE_SLEEP_MINUTES;
-    const stage = STAGES[held.quest.stage];
-    return freezeHero(r, {
-      state: asleep ? 'sleeping' : 'working',
-      location: stage.atHome ? r.home : stage.location,
-      questId: held.quest.id,
-      idleMinutes: asleep ? idleMinutes : 0,
-      badge: wanted.length > 1 ? 'II' : null,
-    });
-  });
-
-  const quests = entries.map((e) => Object.freeze({ ...e.quest, holders: Object.freeze(holdersById.get(e.quest.id)) }));
+  const context = {
+    active,
+    activeJobId: newest(active)?.quest.id ?? null,
+    nowMs: isValidDate(now) ? now.getTime() : NaN,
+    activityMs: toMs(lastActivityAt),
+    restingPlace: isNight(now) ? 'tavern' : 'campfire',
+  };
+  const heroes = ROLES.map((r) => deriveHero(r, context));
+  const quests = entries.map((e) => Object.freeze({ ...e.quest, holders: holdersOf(e.quest.id, heroes) }));
+  const { activeJobId } = context;
   return Object.freeze({
     heroes: Object.freeze(heroes),
     quests: Object.freeze(quests),
