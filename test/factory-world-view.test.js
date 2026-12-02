@@ -88,6 +88,11 @@ describe('AC1 dashboard toggle and mount', () => {
     assert.ok(html.includes('body[data-view="board"] #world { display: none; }'));
   });
 
+  test('toggle buttons have a hover state', async () => {
+    const html = await readFile(DASHBOARD_HTML, 'utf8');
+    assert.match(html, /\.view-toggle button:hover \{ color: var\(--text\); \}/);
+  });
+
   test('the stored view is read and written inside try/catch and defaults to World', async () => {
     const html = await readFile(DASHBOARD_HTML, 'utf8');
     assert.match(html, /localStorage\.getItem\('factory\.view'\)|localStorage\.getItem\(VIEW_KEY\)/);
@@ -495,7 +500,7 @@ describe('AC7 initialAnimations', () => {
 // ---------- mountWorld with a fake DOM ----------
 
 /** Just enough DOM for mountWorld: a root, a canvas, a checkbox and a window. */
-function fakeDom({ stored = {}, reducedMotion = false, withBar = true, clientWidth = 960 } = {}) {
+function fakeDom({ stored = {}, reducedMotion = false, withBar = true, clientWidth = 960, padding = 0 } = {}) {
   const storage = new Map(Object.entries(stored));
   const handlers = () => new Map();
   const on = (bucket) => ({
@@ -532,7 +537,9 @@ function fakeDom({ stored = {}, reducedMotion = false, withBar = true, clientWid
     requestAnimationFrame: (fn) => { const id = nextFrame++; frames.set(id, fn); return id; },
     cancelAnimationFrame: (id) => frames.delete(id),
     performance: { now: () => clock.t },
-    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    getComputedStyle: (el) => ({
+      getPropertyValue: (name) => (el === root && /^padding-(left|right)$/.test(name) ? `${padding}px` : ''),
+    }),
     Image: FakeImage,
     ...on(buckets.window),
   };
@@ -726,6 +733,44 @@ describe('mountWorld', () => {
     assert.deepEqual(dom.root.children, []);
     assert.doesNotThrow(() => world.update({ jobs: [] }));
     assert.doesNotThrow(() => world.destroy());
+  });
+
+  test('the integer scale comes from the content box, not the padded width (review round 1)', () => {
+    const padded = fakeDom({ clientWidth: 1000, padding: 24, stored: { 'factory.animations': 'off' } });
+    mountWorld(padded.root, { seed: 9, now: day });
+    assert.equal(padded.canvas.width, 480, '1000 - 48 = 952 content px fits k=1, not k=2');
+    assert.equal(padded.canvas.height, 270);
+    assert.equal(padded.canvas.style.width, '480px');
+    assert.equal(padded.canvas.style.height, undefined, 'height follows the width through CSS');
+    const roomy = fakeDom({ clientWidth: 1008, padding: 24, stored: { 'factory.animations': 'off' } });
+    mountWorld(roomy.root, { seed: 9, now: day });
+    assert.equal(roomy.canvas.width, 960);
+    const tiny = fakeDom({ clientWidth: 300, padding: 24, stored: { 'factory.animations': 'off' } });
+    mountWorld(tiny.root, { seed: 9, now: day });
+    assert.equal(tiny.canvas.width, 480, 'k never drops below 1');
+  });
+
+  test('the canvas CSS keeps the 16:9 aspect when max-width shrinks it', async () => {
+    const html = await readFile(DASHBOARD_HTML, 'utf8');
+    const rule = html.slice(html.indexOf('#world canvas {'), html.indexOf('}', html.indexOf('#world canvas {')));
+    assert.match(rule, /max-width: 100%/);
+    assert.match(rule, /height: auto/);
+    assert.match(rule, /aspect-ratio: 480 \/ 270/);
+    assert.doesNotMatch(rule, /cursor: pointer/, 'the pointer cursor is set only over clickable items');
+  });
+
+  test('the cursor is a pointer only over a hero or quest with a job', () => {
+    const dom = fakeDom({ stored: { 'factory.animations': 'off' } });
+    const world = mountWorld(dom.root, { seed: 9, now: day });
+    world.update({ jobs: [job('a', 'merged')] });
+    const q = byKey(layout(deriveWorld({ jobs: [job('a', 'merged')] }, { now: day }), { seed: 9 }), 'quest:a');
+    const c = centre(q);
+    dom.fire(dom.buckets.canvas, 'mousemove', { clientX: 10 + c.x * 2, clientY: 20 + c.y * 2 });
+    assert.equal(dom.canvas.style.cursor, 'pointer');
+    dom.fire(dom.buckets.canvas, 'mousemove', { clientX: 11, clientY: 21 });
+    assert.equal(dom.canvas.style.cursor, '');
+    world.destroy();
+    assert.equal(dom.live(dom.buckets.canvas), 0);
   });
 
   test('a null seed picks a random one and still renders', () => {
