@@ -53,12 +53,12 @@ const WILD = Object.freeze({ reach: 44, ragged: 10 });
 
 /** Every colour the terrain paints. Mid-tones (WCAG luminance 0.03 to 0.45) that read on a dark or light page. */
 export const TERRAIN_COLOURS = Object.freeze({
-  grass0: '#4f7a3a',
-  grass1: '#58833f',
-  grass2: '#477034',
-  wild0: '#2f4f2a',
-  wild1: '#36582e',
-  wild2: '#2b4827',
+  grass0: '#4e7839',
+  grass1: '#537e3c',
+  grass2: '#4a7336',
+  wild0: '#30502b',
+  wild1: '#34552d',
+  wild2: '#2d4b28',
   road: '#8c8577',
   trail: '#7a5f3e',
 });
@@ -366,17 +366,19 @@ export function layout(world, { seed } = {}) {
 
 // ---------- terrain ----------
 
-/** `[id, place]` pairs with finite x and y, in key order. Never throws. */
+/** `[id, { x, y, outside }]` plain copies of the places with finite x and y, in key order. Never throws. */
 function placedEntries(locations) {
   try {
     if (!isObject(locations)) return [];
-    return Object.entries(locations).filter(([, loc]) => isObject(loc) && Number.isFinite(loc.x) && Number.isFinite(loc.y));
+    return Object.entries(locations)
+      .filter(([, loc]) => isObject(loc) && Number.isFinite(loc.x) && Number.isFinite(loc.y))
+      .map(([id, loc]) => [id, { x: loc.x, y: loc.y, outside: loc.outside === true }]);
   } catch {
     return [];
   }
 }
 
-const isOutside = (loc) => loc.outside === true;
+const isOutside = (loc) => loc.outside;
 
 /**
  * The ground under the village: a regular grid of tiles covering the whole scene. Tiles near an
@@ -626,7 +628,6 @@ function drawTower(ctx, x, y, w, h, palette) {
   ctx.fill();
   archPath(ctx, cx, base, base - 4, 3);
   ctx.fill();
-  ctx.strokeStyle = STONE_DARK;
   ctx.lineWidth = 0.5;
   ctx.beginPath();
   ctx.moveTo(cx, top);
