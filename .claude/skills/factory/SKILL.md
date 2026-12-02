@@ -35,6 +35,7 @@ node factory/tracker/index.mjs ready | get <n> [--md] | start <n> | release <n>
 node factory/tracker/index.mjs needs-human <n> <reason> | needs-info <n> <questionFile> | reject <n> <reason>
 node factory/tracker/index.mjs comment <n> <textFile> | create-child <epic> <title> <bodyFile> | block <n> <blockerN> | children <n>
 node factory/pr.mjs open <branch> <n> <title> <bodyFile> | url <branch> | ready <branch> | merge <branch>
+node factory/epic.mjs validate <n> | file <n>
 bash factory/push.sh <branch> <worktree>
 bash factory/checks.sh
 ```
@@ -165,18 +166,18 @@ continuing in `WT`. Continue at the checks gate. This does not count against
    to edit `plan.md` if needed, then run `/factory plan approve <n>`. Stop.
 
 **`plan approve <n>`**
-1. Parse the single ```json block in `plan.md`. Validate it: keys are unique,
-   every `blockedBy` is a known key or `#<number>`, and there are **no cycles**
-   (topological sort). If invalid, report and stop.
-2. Load `factory/epics/<n>/filed.json` (key → issue number) if it exists. It
-   makes re-runs idempotent. In topological order, for each task not yet filed:
-   write its body to `factory/epics/<n>/<key>.md`, run
-   `tracker create-child n "<title>" "factory/epics/<n>/<key>.md"`, and record the
-   printed number in filed.json right away.
-3. For every `blockedBy`, run `tracker block <task#> <blocker#>`. Skip pairs already
-   recorded under `"blocks"` in filed.json, and record each new pair.
-4. Print a table of key → #number → blocked by. `/factory run` now builds them in
-   dependency order, because blocked issues are never `ready`.
+Do not parse, file or link by hand. `factory/epic.mjs` does all of it.
+1. `node factory/epic.mjs validate <n>`. It checks the single ```json block in
+   `plan.md` (unique keys and titles, known `blockedBy` refs, no cycles) and makes
+   no tracker calls. If it exits non-zero, report its error line and stop.
+2. `node factory/epic.mjs file <n>`. It creates the sub-issues in dependency order,
+   then adds the blocked-by links, recording each one in
+   `factory/epics/<n>/filed.json` as it goes. It is idempotent: after a partial
+   failure, fix the cause and run the same command again. Already filed tasks and
+   links (and children with the same title) are reused, never duplicated. If it
+   exits non-zero, report its error line and stop.
+3. Show the user the table it prints (key → #number → blocked by). `/factory run`
+   now builds them in dependency order, because blocked issues are never `ready`.
 
 ## Rules
 - Agents get context from files, not this conversation. Pass paths, not summaries.
