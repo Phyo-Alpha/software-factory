@@ -417,6 +417,19 @@ function readPalette(win, doc) {
   }
 }
 
+/** Width of the root's content box: clientWidth minus horizontal padding. Hidden roots count as one scene width. */
+function contentWidth(win, root) {
+  const width = root.clientWidth;
+  if (!(width > 0)) return SCENE_W;
+  try {
+    const style = win.getComputedStyle(root);
+    const pad = (name) => Number.parseFloat(style.getPropertyValue(name)) || 0;
+    return width - pad('padding-left') - pad('padding-right');
+  } catch {
+    return width;
+  }
+}
+
 /** One image per art file, shared by the sprite keys that use it. URLs come from the manifest only. */
 function loadImages(win, onLoad) {
   const images = new Map();
@@ -525,13 +538,13 @@ function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
 
   function resize() {
     try {
-      const k = Math.max(1, Math.floor((root.clientWidth || SCENE_W) / SCENE_W));
+      const k = Math.max(1, Math.floor(contentWidth(win, root) / SCENE_W));
       if (k !== scale) {
         scale = k;
         canvas.width = SCENE_W * k;
         canvas.height = SCENE_H * k;
+        // Width only: CSS (`height: auto; aspect-ratio`) keeps the height in step when max-width shrinks it.
         canvas.style.width = `${SCENE_W * k}px`;
-        canvas.style.height = `${SCENE_H * k}px`;
         if (ctx) {
           ctx.setTransform(k, 0, 0, k, 0, 0);
           ctx.imageSmoothingEnabled = false;
@@ -543,16 +556,31 @@ function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
     }
   }
 
+  /** The clickable drawable under a mouse event (CSS pixels mapped to logical units), or null. */
+  function jobAt(event) {
+    const rect = canvas.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return null;
+    const x = ((event.clientX - rect.left) * SCENE_W) / rect.width;
+    const y = ((event.clientY - rect.top) * SCENE_H) / rect.height;
+    const hit = hitTest(drawables, x, y);
+    return hit && hit.questId !== null ? hit : null;
+  }
+
   function onClick(event) {
     try {
-      const rect = canvas.getBoundingClientRect();
-      if (!(rect.width > 0 && rect.height > 0)) return;
-      const x = ((event.clientX - rect.left) * SCENE_W) / rect.width;
-      const y = ((event.clientY - rect.top) * SCENE_H) / rect.height;
-      const hit = hitTest(drawables, x, y);
-      if (hit && hit.questId !== null && typeof onOpenJob === 'function') onOpenJob(hit.questId);
+      const hit = jobAt(event);
+      if (hit && typeof onOpenJob === 'function') onOpenJob(hit.questId);
     } catch {
       // a failed click does nothing
+    }
+  }
+
+  function onMouseMove(event) {
+    try {
+      const cursor = jobAt(event) ? 'pointer' : '';
+      if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+    } catch {
+      // keep the current cursor
     }
   }
 
@@ -578,6 +606,7 @@ function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
   win.addEventListener('resize', resize);
   doc.addEventListener('visibilitychange', onVisibility);
   canvas.addEventListener('click', onClick);
+  canvas.addEventListener('mousemove', onMouseMove);
   if (toggle) {
     toggle.checked = animate;
     toggle.addEventListener('change', onToggle);
@@ -612,6 +641,7 @@ function mountWorldUnsafe(root, { onOpenJob, seed = null, now = null } = {}) {
       win.removeEventListener('resize', resize);
       doc.removeEventListener('visibilitychange', onVisibility);
       canvas.removeEventListener('click', onClick);
+      canvas.removeEventListener('mousemove', onMouseMove);
       toggle?.removeEventListener('change', onToggle);
       for (const image of new Set(images.values())) image.onload = null;
       canvas.remove();
