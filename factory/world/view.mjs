@@ -25,8 +25,9 @@ const QUEST_SIZE = Object.freeze({ w: 12, h: 9 });
 const FLAG_SIZE = Object.freeze({ w: 8, h: 12 });
 // Heroes gather in front of a place, quests are pinned above it.
 const QUEST_GRID = Object.freeze({ cols: 4, slots: 12, dx: 15, dy: 11, baseDy: -16 });
-// Merged quests hang in one tidy row above the tavern, clear of the heroes resting in front of it.
-const MERGED_ROW = Object.freeze({ cols: MERGED_SHOWN, slots: MERGED_SHOWN, dx: 17, dy: 0, baseDy: -28 });
+// Merged quests hang in one tidy row above the tavern, clear of the heroes resting in front of it
+// and of the tavern itself (the id strips end just above its rect).
+const MERGED_ROW = Object.freeze({ cols: MERGED_SHOWN, slots: MERGED_SHOWN, dx: 17, dy: 0, baseDy: -30 });
 const JITTER = 3; // logical units of seeded wobble inside a cluster
 // How far a laid-out rect can drift from its nominal spot: half the jitter plus rectAt's rounding.
 const DRIFT = JITTER / 2 + 0.5;
@@ -38,6 +39,33 @@ const HERO_LABEL = Object.freeze({ size: 4, gap: 1, charWidth: 0.55 });
 const HERO_SPOTS = Object.freeze({ step: 2, reach: 76, frontDy: 8 });
 // The id strip under a quest card (short id text) that heroes must keep clear.
 const QUEST_ID_STRIP = Object.freeze({ w: 14, h: 4 });
+// Place labels: one small name under every place rect, on a backing strip (`pad` wider than the text).
+const PLACE_LABEL = Object.freeze({ size: 4, gap: 1, charWidth: 0.55, pad: 2 });
+
+// Terrain: a fixed grid of ground tiles and straight roads, the same on every frame and page load.
+const TILE = 10; // divides both 480 and 270
+const TERRAIN_SEED = 0x9e3779b9;
+const SHADES = 3; // per tone
+// A tile is wild if its centre is within `reach` (plus a seeded 0..`ragged`) of an outside place.
+// reach covers the outside place rects (their tiles are at most ~41.4 away); reach + ragged keeps
+// the wild well clear of the town.
+const WILD = Object.freeze({ reach: 44, ragged: 10 });
+
+/** Every colour the terrain paints. Mid-tones (WCAG luminance 0.03 to 0.45) that read on a dark or light page. */
+export const TERRAIN_COLOURS = Object.freeze({
+  grass0: '#4e7839',
+  grass1: '#537e3c',
+  grass2: '#4a7336',
+  wild0: '#30502b',
+  wild1: '#34552d',
+  wild2: '#2d4b28',
+  road: '#8c8577',
+  trail: '#7a5f3e',
+});
+const PATH_STYLES = Object.freeze({
+  road: Object.freeze({ colour: TERRAIN_COLOURS.road, width: 5 }),
+  trail: Object.freeze({ colour: TERRAIN_COLOURS.trail, width: 2 }),
+});
 
 const REVIEW_KEYS = ['security', 'ux', 'ui', 'code'];
 const HOME_OF = new Map(ROLES.map((r) => [r.role, r.home]));
@@ -183,6 +211,20 @@ export function heroLabelBox(d) {
   return Object.freeze({ x: d.x + d.w / 2 - w / 2, y: d.y + d.h + HERO_LABEL.gap, w, h: HERO_LABEL.size, text });
 }
 
+/**
+ * The logical-unit box a place's name is drawn into: centred just under its rect, the same
+ * font size for every place. Null for anything that is not a place drawable.
+ * @param {object} d a drawable from `layout`
+ * @returns {Readonly<{ x: number, y: number, w: number, h: number, text: string }>|null}
+ */
+export function placeLabelBox(d) {
+  if (!isObject(d) || d.kind !== 'place' || typeof d.label !== 'string') return null;
+  if (![d.x, d.y, d.w, d.h].every(Number.isFinite)) return null;
+  const { size, gap, charWidth, pad } = PLACE_LABEL;
+  const w = Math.ceil(charWidth * size * d.label.length) + pad;
+  return Object.freeze({ x: d.x + d.w / 2 - w / 2, y: d.y + d.h + gap, w, h: size, text: d.label });
+}
+
 const overlapsRect = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const insideScene = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= SCENE_W && r.y + r.h <= SCENE_H;
 
@@ -302,8 +344,9 @@ export function layout(world, { seed } = {}) {
   const banners = roundBanners(quests, questRects);
   const flags = reviewFlags(heroes, allQuests);
   const outcomes = outcomeMarks(quests, questRects);
-  // Heroes are placed last among these, around (never on) buildings, quest cards and marks.
-  const heroDs = heroDrawables(heroes, sceneSeed, [...places, ...questFootprints(questDs), ...banners, ...flags, ...outcomes]);
+  // Heroes are placed last among these, around (never on) buildings, their labels, quest cards and marks.
+  const obstacles = [...places, ...places.map(placeLabelBox), ...questFootprints(questDs), ...banners, ...flags, ...outcomes];
+  const heroDs = heroDrawables(heroes, sceneSeed, obstacles);
   const heroRects = new Map(heroDs.map((d) => [d.role, d]));
   const empty = allQuests.length === 0
     ? [drawable('text', 'empty', rectAt(LOCATIONS.square.x, LOCATIONS.square.y, { w: 240, h: 10 }), EMPTY_TEXT)]
@@ -320,6 +363,90 @@ export function layout(world, { seed } = {}) {
     ...empty,
   ]);
 }
+
+// ---------- terrain ----------
+
+/** `[id, { x, y, outside }]` plain copies of the places with finite x and y, in key order. Never throws. */
+function placedEntries(locations) {
+  try {
+    if (!isObject(locations)) return [];
+    return Object.entries(locations)
+      .filter(([, loc]) => isObject(loc) && Number.isFinite(loc.x) && Number.isFinite(loc.y))
+      .map(([id, loc]) => [id, { x: loc.x, y: loc.y, outside: loc.outside === true }]);
+  } catch {
+    return [];
+  }
+}
+
+const isOutside = (loc) => loc.outside;
+
+/**
+ * The ground under the village: a regular grid of tiles covering the whole scene. Tiles near an
+ * outside place are `'wild'`, the rest `'grass'`; `shade` picks one of a few tints so the ground
+ * is not a flat fill. Seeded from the tile position only, so it never changes between frames.
+ * @param {object} locations like `LOCATIONS`
+ * @returns {ReadonlyArray<Readonly<{ x: number, y: number, w: number, h: number, tone: 'grass'|'wild', shade: number }>>}
+ */
+export function groundTiles(locations) {
+  const outside = placedEntries(locations).map(([, loc]) => loc).filter(isOutside);
+  const tiles = [];
+  for (let y = 0; y < SCENE_H; y += TILE) {
+    for (let x = 0; x < SCENE_W; x += TILE) {
+      const next = mulberry32(hashString(`${x},${y}`) ^ TERRAIN_SEED);
+      const reach = WILD.reach + next() * WILD.ragged;
+      const cx = x + TILE / 2;
+      const cy = y + TILE / 2;
+      const wild = outside.some((loc) => Math.hypot(cx - loc.x, cy - loc.y) <= reach);
+      tiles.push(Object.freeze({ x, y, w: TILE, h: TILE, tone: wild ? 'wild' : 'grass', shade: Math.floor(next() * SHADES) }));
+    }
+  }
+  return Object.freeze(tiles);
+}
+
+/**
+ * Straight roads and trails between place centres, in `locations` key order: a road from the gate
+ * to the square, a road from the square to every other town place, and a trail to every outside
+ * place from the nearest town place (the earlier one on a tie). Places without a finite x and y
+ * are skipped; a non-object gives `[]`. Never throws.
+ * @param {object} locations like `LOCATIONS`
+ * @returns {ReadonlyArray<Readonly<{ from: string, to: string, kind: 'road'|'trail', x1: number, y1: number, x2: number, y2: number }>>}
+ */
+export function roads(locations) {
+  const places = placedEntries(locations);
+  const at = new Map(places);
+  const town = places.filter(([, loc]) => !isOutside(loc));
+  const segment = (from, to, kind) => Object.freeze({
+    from, to, kind, x1: at.get(from).x, y1: at.get(from).y, x2: at.get(to).x, y2: at.get(to).y,
+  });
+  const nearestTown = (loc) => {
+    let best = null;
+    let bestDistance = Infinity;
+    for (const [id, t] of town) {
+      const distance = Math.hypot(t.x - loc.x, t.y - loc.y);
+      if (distance < bestDistance) [best, bestDistance] = [id, distance];
+    }
+    return best;
+  };
+  const segments = places.flatMap(([id, loc]) => {
+    if (id === 'square') return [];
+    if (isOutside(loc)) {
+      const from = nearestTown(loc);
+      return from === null ? [] : [segment(from, id, 'trail')];
+    }
+    if (!at.has('square')) return [];
+    return [id === 'gate' ? segment('gate', 'square', 'road') : segment('square', id, 'road')];
+  });
+  return Object.freeze(segments);
+}
+
+// The terrain only depends on LOCATIONS, so it is worked out once. Tiles are grouped by colour
+// so a frame sets each fill colour once.
+const GROUND = groundTiles(LOCATIONS);
+const tileColour = (tile) => TERRAIN_COLOURS[`${tile.tone}${tile.shade}`];
+const GROUND_BY_COLOUR = Object.freeze([...new Set(GROUND.map(tileColour))]
+  .map((colour) => [colour, GROUND.filter((tile) => tileColour(tile) === colour)]));
+const ROADS = roads(LOCATIONS);
+const PATHS_BY_KIND = Object.freeze(['road', 'trail'].map((kind) => [PATH_STYLES[kind], ROADS.filter((s) => s.kind === kind)]));
 
 // ---------- hit testing ----------
 
@@ -403,8 +530,7 @@ function placeholder(ctx, x, y, w, h, palette) {
 }
 
 // ----- drawn fallbacks for sprites upstream has no art for (`{ file: null }`) -----
-
-const PLACE_LABEL_ROOM = 8; // logical units kept free under a drawn place for its label
+// Places use their whole rect: their label is drawn under it (placeLabelBox).
 
 /** A round-topped arch outline of radius r, standing on `base` and springing at `springY`. */
 function archPath(ctx, cx, base, springY, r) {
@@ -418,7 +544,7 @@ function archPath(ctx, cx, base, springY, r) {
 /** Town gate: a stone arch with a dark opening. */
 function drawArch(ctx, x, y, w, h, palette) {
   const cx = x + w / 2;
-  const base = y + h - PLACE_LABEL_ROOM;
+  const base = y + h;
   const outer = Math.min(w / 2 - 6, (base - y) / 2);
   const inner = outer * 0.55;
   const springY = base - outer;
@@ -437,7 +563,7 @@ function drawArch(ctx, x, y, w, h, palette) {
 /** Expedition camp: a canvas tent with a dark door flap and a pole. */
 function drawTent(ctx, x, y, w, h) {
   const cx = x + w / 2;
-  const base = y + h - PLACE_LABEL_ROOM;
+  const base = y + h;
   const top = y + 3;
   const half = Math.min(w / 2 - 4, (base - top) * 0.8);
   ctx.fillStyle = TENT;
@@ -460,6 +586,56 @@ function drawTent(ctx, x, y, w, h) {
   ctx.moveTo(cx, top - 2);
   ctx.lineTo(cx, top + 1);
   ctx.stroke();
+}
+
+/** Traces a closed polygon through `points` ([x, y] pairs). */
+function polygonPath(ctx, points) {
+  ctx.beginPath();
+  points.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+  ctx.closePath();
+}
+
+/** Crenellated top edge from `left` to `right` at `top`: 5 equal steps, merlons up, gaps down by `notch`. */
+function crenellations(left, right, top, notch) {
+  const step = (right - left) / 5;
+  return [0, 1, 2, 3, 4].flatMap((i) => {
+    const edgeY = i % 2 === 0 ? top : top + notch;
+    return [[left + i * step, edgeY], [left + (i + 1) * step, edgeY]];
+  });
+}
+
+/** Watchtower: a narrow stone tower with a crenellated parapet, an arrow slit, a door and a red pennant. */
+function drawTower(ctx, x, y, w, h, palette) {
+  const cx = x + w / 2;
+  const base = y + h;
+  const top = y + 7;
+  const shaft = Math.min(w / 2 - 4, 8);
+  const parapet = shaft + 3;
+  const outline = [
+    [cx - shaft, base], [cx - shaft, top + 11], [cx - parapet, top + 8],
+    ...crenellations(cx - parapet, cx + parapet, top, 3),
+    [cx + parapet, top + 8], [cx + shaft, top + 11], [cx + shaft, base],
+  ];
+  ctx.fillStyle = STONE;
+  polygonPath(ctx, outline);
+  ctx.fill();
+  ctx.strokeStyle = STONE_DARK;
+  ctx.lineWidth = 0.75;
+  polygonPath(ctx, outline);
+  ctx.stroke();
+  ctx.fillStyle = palette.bg;
+  polygonPath(ctx, [[cx - 1, top + 14], [cx + 1, top + 14], [cx + 1, top + 20], [cx - 1, top + 20]]);
+  ctx.fill();
+  archPath(ctx, cx, base, base - 4, 3);
+  ctx.fill();
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  ctx.moveTo(cx, top);
+  ctx.lineTo(cx, y + 1);
+  ctx.stroke();
+  ctx.fillStyle = RED;
+  polygonPath(ctx, [[cx, y + 1], [cx + 6, y + 2.5], [cx, y + 4]]);
+  ctx.fill();
 }
 
 /** Wax seal: a deep red disc with a lighter rim. */
@@ -494,6 +670,7 @@ function drawZzz(ctx, x, y, w, h, palette) {
 const FALLBACK_SHAPES = Object.freeze({
   'place:gate': drawArch,
   'place:camp': drawTent,
+  'place:watchtower': drawTower,
   'prop:wax-seal': drawSeal,
   'prop:zzz': drawZzz,
 });
@@ -504,16 +681,22 @@ function fallbackShapeOf(spriteKey) {
   return Object.hasOwn(FALLBACK_SHAPES, spriteKey) ? FALLBACK_SHAPES[spriteKey] : null;
 }
 
+/** The place's name under its rect, on a backing strip so it reads over the ground and roads. */
+function drawPlaceLabel(ctx, d, palette) {
+  const box = placeLabelBox(d);
+  if (!box) return;
+  ctx.fillStyle = palette.bg;
+  ctx.fillRect(box.x, box.y, box.w, box.h);
+  label(ctx, box.text, box.x + box.w / 2, box.y, { size: box.h, colour: palette.text, maxWidth: box.w - PLACE_LABEL.pad });
+}
+
 function drawPlace(ctx, d, images, palette) {
-  if (drawSprite(ctx, images, d.key, d.x, d.y, d.w, d.h)) return;
-  const shape = fallbackShapeOf(d.key);
-  if (shape) {
-    shape(ctx, d.x, d.y, d.w, d.h, palette);
-    label(ctx, d.label, d.x + d.w / 2, d.y + d.h - PLACE_LABEL_ROOM / 2, { size: 6, colour: palette.text, maxWidth: d.w - 2, baseline: 'middle' });
-    return;
+  if (!drawSprite(ctx, images, d.key, d.x, d.y, d.w, d.h)) {
+    const shape = fallbackShapeOf(d.key);
+    if (shape) shape(ctx, d.x, d.y, d.w, d.h, palette);
+    else placeholder(ctx, d.x, d.y, d.w, d.h, palette);
   }
-  placeholder(ctx, d.x, d.y, d.w, d.h, palette);
-  label(ctx, d.label, d.x + d.w / 2, d.y + d.h / 2, { size: 6, colour: palette.text, maxWidth: d.w - 2, baseline: 'middle' });
+  drawPlaceLabel(ctx, d, palette);
 }
 
 function drawHero(ctx, d, images, palette, x, y) {
@@ -573,6 +756,34 @@ function drawText(ctx, d, palette, x, y) {
   label(ctx, d.label, x + d.w / 2, y + d.h / 2, { size, colour: palette.text, maxWidth: d.w, baseline: 'middle' });
 }
 
+/**
+ * Ground tiles, then roads (wide), then trails (thin). Reads only the precomputed terrain and
+ * TERRAIN_COLOURS: never the drawables, time, animation, palette or scene seed, so every frame
+ * starts with the same calls (and a later day/night tint has one place to hook in).
+ */
+function drawTerrain(ctx) {
+  for (const [colour, tiles] of GROUND_BY_COLOUR) {
+    ctx.fillStyle = colour;
+    for (const tile of tiles) ctx.fillRect(tile.x, tile.y, tile.w, tile.h);
+  }
+  ctx.save();
+  try {
+    ctx.lineCap = 'round';
+    for (const [style, segments] of PATHS_BY_KIND) {
+      ctx.strokeStyle = style.colour;
+      ctx.lineWidth = style.width;
+      ctx.beginPath();
+      for (const s of segments) {
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+      }
+      ctx.stroke();
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
 /** Walk offset for heroes (and their zzz / idle tags) from the live positions map. */
 function offsetOf(d, positions) {
   if (d.role === null || typeof positions?.get !== 'function') return [0, 0];
@@ -592,8 +803,9 @@ function drawOne(ctx, d, images, opts) {
 }
 
 /**
- * Draws one frame. `images` maps sprite keys to image-like `{ complete, naturalWidth }`;
- * missing or unready art becomes a labelled placeholder. Never throws.
+ * Draws one frame: the background, the terrain (ground and roads), then the drawables in order.
+ * `images` maps sprite keys to image-like `{ complete, naturalWidth }`; missing or unready art
+ * becomes a placeholder box. Every place gets its label underneath. Never throws.
  * @param {CanvasRenderingContext2D} ctx
  * @param {ReadonlyArray<object>} drawables from `layout`
  * @param {Map<string, object>} images
@@ -607,6 +819,11 @@ export function drawScene(ctx, drawables, images, { time = 0, animate = false, p
     ctx.fillRect(0, 0, SCENE_W, SCENE_H);
   } catch {
     // a broken context still gets a chance to draw the rest
+  }
+  try {
+    drawTerrain(ctx);
+  } catch {
+    // no ground is better than no frame
   }
   for (const d of Array.isArray(drawables) ? drawables : []) {
     if (!isObject(d) || typeof d.key !== 'string' || typeof d.label !== 'string') continue;
