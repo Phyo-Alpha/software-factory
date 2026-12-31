@@ -57,12 +57,12 @@ function hero() {
     sprite('place-market', 300, 284, 66),
     sprite('place-square', 690, 284, 72),
     text(W / 2, 92, 58, '#fff', 'Software Factory', `${BOLD} letter-spacing="-1"`),
-    text(W / 2, 130, 21, '#dfe3ff', 'You file an issue. A crew of AI agents ships it.'),
+    text(W / 2, 130, 21, '#dfe3ff', 'You bring the idea. A crew of AI agents ships it.'),
     ...crew.map((name, i) =>
       sprite(`hero-${name}`, 130 + i * 74, GROUND + (i % 2) * 20, 82, `class="bob" style="animation-delay:-${(i * 0.37).toFixed(2)}s"`)),
     '</g>',
   ].join('\n');
-  return svg(W, H, 'Software Factory: you file an issue, a crew of AI agents ships it', body,
+  return svg(W, H, 'Software Factory: you bring the idea, a crew of AI agents ships it', body,
     '@keyframes bob { 50% { transform: translateY(-4px) } } .bob { animation: bob 2.4s ease-in-out infinite }');
 }
 
@@ -96,10 +96,14 @@ function flow() {
     `<rect x=".75" y=".75" width="${W - 1.5}" height="${H - 1.5}" rx="18" fill="#10141a" stroke="${C.line}" stroke-width="1.5"/>`,
 
     // Row 1: from issue to code
-    card(28, 126, 104, 84, C.line),
-    text(80, 163, 17, C.text, 'Issue', BOLD),
-    text(80, 185, 13, C.muted, 'you write it'),
-    arrow('M132 168 H172', C.blue, 'class="go"'),
+    card(18, 40, 122, 66, C.blue),
+    text(79, 68, 17, C.text, 'Your idea', BOLD),
+    text(79, 90, 13, C.muted, '/factory propose'),
+    arrow('M79 106 V126', C.blue),
+    card(18, 134, 122, 68, C.line),
+    text(79, 163, 17, C.text, 'Issue', BOLD),
+    text(79, 185, 13, C.muted, 'Claude writes it'),
+    arrow('M140 168 H172', C.blue, 'class="go"'),
     agent(180, 88, 150, 1, 'hero-intake', 'Intake', 'is it buildable?'),
     arrow('M330 168 H372', C.blue, 'class="go"'),
     agent(380, 88, 150, 2, 'hero-researcher', 'Researcher', 'only when needed', C.purple, 'stroke-dasharray="6 5"'),
@@ -151,7 +155,7 @@ function flow() {
     text(768, 667, 18, C.text, 'Your call', BOLD),
     text(768, 690, 13, C.muted, 'PR waits: /factory approve or rework'),
   ].join('\n');
-  return svg(W, H, 'How an issue becomes merged code: intake, optional research, spec, build, checks gate, four parallel reviews, approver, then merged or handed to you', body,
+  return svg(W, H, 'How an idea becomes merged code: Claude interviews you and writes the issue, then intake, optional research, spec, build, checks gate, four parallel reviews, approver, then merged or handed to you', body,
     '@keyframes go { to { stroke-dashoffset: -28 } } .go { stroke-dasharray: 9 5; animation: go 1.4s linear infinite }');
 }
 
