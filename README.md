@@ -1,56 +1,72 @@
-# Software Factory (Claude Code + ECC)
+<div align="center">
 
-Label a GitHub issue `factory` and type `/factory run`, or type `/factory <feature>`
-to work without GitHub. Agents check the request, research it when needed, write a
-spec and build it test-first on its own branch. The work then has to pass a
-deterministic checks gate and up to four parallel reviews. An approver merges it to the
-base branch or hands it to you. Watch it all live.
+<img src="docs/hero.svg" width="100%" alt="Software Factory: you file an issue, a crew of AI agents ships it">
 
-Based on zazencodes' [software-factory-claude-code](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code).
-Every agent here has **ECC skills preloaded**, so the reviewers apply ECC's
-security, accessibility, design and coding-standards playbooks.
+[![checks](https://github.com/Phyo-Alpha/software-factory/actions/workflows/checks.yml/badge.svg)](https://github.com/Phyo-Alpha/software-factory/actions/workflows/checks.yml)
+![Built for Claude Code](https://img.shields.io/badge/built_for-Claude_Code-d97757)
+![Agents: 10](https://img.shields.io/badge/agents-10-b391ff)
+![Runtime dependencies: 0](https://img.shields.io/badge/runtime_dependencies-0-3fb950)
+![Node 20.11+](https://img.shields.io/badge/node-20.11%2B-58a6ff)
 
-![dashboard](docs/dashboard.png)
+**[How it works](#how-it-works)** · **[Meet the crew](#meet-the-crew)** · **[Install](#install-from-scratch)** · **[Commands](#commands)** · **[Layout](#layout)**
 
-## The loop
+</div>
 
-```
-issue ─► intake ─► researcher ─► spec-writer ─► builder ─► checks gate ─FAIL─► builder
-           │       (only when                     ▲            │ PASS
-           │        intake asks)                  │   security · code · ux · ui  (parallel)
-           │                                      │            │ WAIT FOR ALL
-           ├ NEEDS-INFO ─► author                 └─ CHANGES ──┤ (max 2 reworks)
-           └ REJECT                                            │ all PASS
-                                                            approver
-                                                               ├ APPROVE ──► PR, CI, merge
-                                                               └ ESCALATE ─► needs-human
-```
+Label a GitHub issue `factory`, type `/factory run`, and the crew takes it from there:
+they question the request, write a spec, build it test-first, review it from four angles
+and merge it. If something is risky, they stop and ask you.
 
-- **Local jobs** (`/factory <feature>`, `/factory next`) start at the spec-writer: no
-  intake, no research and no PR.
-- **UX and UI reviews** are skipped when the diff is server-only. UX still runs when text
-  or numbers that users see change. Security and code reviews always run.
-- **Epics** go through the planner first. It splits the epic into sub-issues, with the
-  researcher's help if it asks for it, and you approve the plan.
+| | |
+|---|---|
+| 🧪 **Proof before opinion** | Lint, model check and tests must pass before any reviewer spends a token |
+| 👀 **Four reviewers at once** | Security, code, UX and UI, each with its own [ECC](https://github.com/affaan-m/ECC) playbook |
+| 🛑 **You keep the risky calls** | Auth, dependencies, migrations, CI and large diffs always wait for you |
+| 🌳 **Isolated work** | Every job gets its own git worktree and branch. Agents cannot push to `main` |
+| 📦 **One epic, one PR** | Big features are split into sub-issues and still arrive as a single pull request |
+| 📺 **Watch it live** | A local dashboard shows every job, as a board or as a pixel-art village |
 
-| Agent | Model | ECC skills preloaded | Job |
-|-------|-------|----------------------|-----|
-| intake | sonnet | product-lens | Accepts, questions or rejects an issue. Sets its risk, and whether it needs research or a formal model |
-| researcher | sonnet | deep-research, market-research, search-first | Finds prior art on the web and writes a cited `research.md`. The only agent with web tools; at most once per job |
-| planner | opus | blueprint, product-lens | Splits an epic into ordered sub-tasks |
-| spec-writer | opus | product-lens | Writes testable acceptance criteria |
-| builder | opus | tdd-workflow, coding-standards, verification-loop | Builds it test-first in its own worktree |
-| reviewer-security | opus | security-review | Security |
-| reviewer-code | sonnet | coding-standards | Correctness, tests, maintainability |
-| reviewer-ux | sonnet | accessibility (WCAG 2.2 AA) | Usability and accessibility |
-| reviewer-ui | sonnet | frontend-design-direction, make-interfaces-feel-better | Visual design |
-| approver | opus | verification-loop | Approves the merge or escalates to you |
+## How it works
+
+<img src="docs/flow.svg" width="100%" alt="Flow chart. An issue goes to intake, which can ask the author or decline. Then the researcher, only when needed, the spec writer and the builder. The checks gate sends failures back to the builder. Four reviews run at once and can ask for changes, at most twice. The approver then merges the work or hands it to you.">
+
+- **No GitHub?** `/factory <feature>` and `/factory next` run a local job. It starts at
+  the spec writer, with no intake, no research and no PR.
+- **Server-only change?** The UI review is skipped, and so is UX, unless text or numbers
+  that users see change. Security and code reviews always run.
+- **Something big?** The planner splits an epic into sub-issues, with the researcher's
+  help if it asks for it. You approve the plan before anything is built.
+
+### Watch it live
+
+`npm run factory:dashboard`, then open http://[::1]:8000.
+
+![The dashboard: a board with one column per stage and a card per job](docs/dashboard.png)
+
+## Meet the crew
+
+| | Agent | What it does | Model | ECC skills |
+|:-:|-------|--------------|-------|------------|
+| <img src="factory/world/art/hero-intake.png" height="56" alt=""> | **intake** | Accepts, questions or rejects an issue. Sets its risk, and whether it needs research or a formal model | sonnet | product-lens |
+| <img src="factory/world/art/hero-researcher.png" height="56" alt=""> | **researcher** | Finds prior art on the web and writes a cited `research.md`. The only agent with web tools; at most once per job | sonnet | deep-research, market-research, search-first |
+| <img src="factory/world/art/hero-planner.png" height="56" alt=""> | **planner** | Splits an epic into ordered sub-tasks | opus | blueprint, product-lens |
+| <img src="factory/world/art/hero-spec-writer.png" height="56" alt=""> | **spec-writer** | Turns the request into testable acceptance criteria | opus | product-lens |
+| <img src="factory/world/art/hero-builder.png" height="56" alt=""> | **builder** | Builds it test-first in its own worktree | opus | tdd-workflow, coding-standards, verification-loop |
+| <img src="factory/world/art/hero-reviewer-security.png" height="56" alt=""> | **reviewer-security** | Looks for security holes | opus | security-review |
+| <img src="factory/world/art/hero-reviewer-code.png" height="56" alt=""> | **reviewer-code** | Checks correctness, tests and maintainability | sonnet | coding-standards |
+| <img src="factory/world/art/hero-reviewer-ux.png" height="56" alt=""> | **reviewer-ux** | Checks usability and accessibility (WCAG 2.2 AA) | sonnet | accessibility |
+| <img src="factory/world/art/hero-reviewer-ui.png" height="56" alt=""> | **reviewer-ui** | Checks the visual design | sonnet | frontend-design-direction, make-interfaces-feel-better |
+| <img src="factory/world/art/hero-approver.png" height="56" alt=""> | **approver** | Approves the merge or escalates to you | opus | verification-loop |
+
+Your Claude Code session is the **orchestrator**: it spawns the crew and moves the work
+along, but writes no spec and reviews nothing. The one time it writes code is a
+`/factory fix`.
 
 ## Install from scratch
 
 ### 1. Install the tools
 
-You need Linux (or WSL on Windows), because the job tools use `flock` and `timeout`.
+> [!IMPORTANT]
+> You need Linux, or WSL on Windows, because the job tools use `flock` and `timeout`.
 
 | Tool | Check | Get it |
 |------|-------|--------|
@@ -141,19 +157,23 @@ claude                        # in another terminal, in the repo root
 > /factory run                              # builds the queue
 ```
 
-Start with one small issue. The main checkout must be clean and on the base branch, and
-not ahead of `origin`.
+> [!TIP]
+> Start with one small issue. The main checkout must be clean, on the base branch and not
+> ahead of `origin`.
 
-Claude Code asks before it runs a command that is not in `.claude/settings.json`. The job
-tool is not on that list, because `land` can merge a pull request without asking. To let
-runs go on while you are away, add these to `permissions.allow` yourself:
+> [!WARNING]
+> Claude Code asks before it runs a command that is not in `.claude/settings.json`. The job
+> tool is not on that list, because `land` can merge a pull request without asking you.
+
+To let runs go on while you are away, add these to `permissions.allow` yourself:
 
 ```json
 "Bash(node factory/job.mjs *)",
 "Bash(flock /tmp/software-factory-checks.lock bash factory/checks.sh*)"
 ```
 
-### If something fails
+<details>
+<summary><b>If something fails</b></summary>
 
 | Message | Do |
 |---------|----|
@@ -162,7 +182,11 @@ runs go on while you are away, add these to `permissions.allow` yourself:
 | `lock wait exceeded 600 s` | Another job or checks run holds the lock. Wait for it, then run the same command again |
 | An agent reports a missing `ecc:` skill | Install the plugin from step 1 and restart Claude Code |
 
+</details>
+
 ## Commands
+
+### Start something
 
 | Command | What it does |
 |---------|--------------|
@@ -170,13 +194,25 @@ runs go on while you are away, add these to `permissions.allow` yourself:
 | `/factory run` | Builds ready issues, at most 10 per run and 2 at a time |
 | `/factory run <n>` | Builds one issue |
 | `/factory fix <n>` or `fix <text>` | Small change to an existing feature: no intake, spec or reviews, but the checks gate and CI still run |
-| `/factory plan <epic#>` | Planner writes `factory/epics/<n>/plan.md` for you to review |
-| `/factory plan approve <epic#>` | Files the plan as sub-issues with blocked-by links |
 | `/factory <feature>` | Local job: no issue and no PR, merged locally |
 | `/factory next` | Local job from the first unchecked item in `factory/backlog.md` |
+
+### Plan an epic
+
+| Command | What it does |
+|---------|--------------|
+| `/factory plan <epic#>` | Planner writes `factory/epics/<n>/plan.md` for you to review |
+| `/factory plan approve <epic#>` | Files the plan as sub-issues with blocked-by links |
+
+### Decide and check
+
+| Command | What it does |
+|---------|--------------|
 | `/factory approve <job-id>` | Merges a job that waits for you. For an epic, use `<NNN>-epic-<n>` |
 | `/factory rework <job-id> <note>` | Sends a job back to the builder with your feedback |
 | `/factory status` | Jobs, ready issues and open follow-ups |
+
+### Good to know
 
 **Pull requests.** A single issue gets its PR once the reviews pass and the approver has
 decided. On APPROVE the factory syncs the base branch, waits for CI on that exact commit
@@ -186,7 +222,7 @@ and merges. On ESCALATE the PR waits for you.
 the last task is in. A task can start once the tasks that block it are in that branch. If
 any task escalated, you get that one PR with all the reasons.
 
-**Labels**
+### Labels
 
 | Label | Meaning |
 |-------|---------|
@@ -198,6 +234,9 @@ any task escalated, you get that one PR with all the reasons.
 | `factory:needs-human` | Waits for your decision |
 
 ## Layout
+
+<details>
+<summary><b>Show every file and what it is for</b></summary>
 
 ```
 .claude/skills/factory/SKILL.md   orchestrator: runs the loop and spawns the agents
@@ -229,10 +268,16 @@ factory/proposals/                drafts from propose and /grill (git-ignored)
 .worktrees/<id>/                  one git worktree per job (git-ignored)
 AGENTS.md                         stack, commands and conventions every agent reads first
 src/, public/, test/              the demo Notes app, and the tests of the app and the factory
+docs/hero.svg, flow.svg           README pictures, drawn by docs/readme-art.mjs
 docs/PLAN.md                      design and the v2/v3 roadmap
 ```
 
+</details>
+
 ## Activity hook (optional)
+
+<details>
+<summary><b>Log what each agent does and what it costs</b></summary>
 
 `factory/hooks/activity.mjs` is an optional Claude Code hook that appends one
 redacted JSON line per tool call or subagent start/stop to `factory/activity.jsonl`
@@ -263,6 +308,8 @@ On a factory agent's SubagentStop it also logs one `cost` line per model (tokens
 - **Never logged:** file contents or edit strings, full commands, URL paths or query
   strings, Glob/Grep patterns, prompts, search queries, tool output, or transcripts.
 
+</details>
+
 ## Notes
 
 - **GateGuard:** project settings turn off ECC's fact-forcing prompts for Edit/Write
@@ -274,3 +321,9 @@ On a factory agent's SubagentStop it also logs one `cost` line per model (tokens
   2 to 4 reviewers and approver, plus the researcher when needed. Each rework adds a
   builder turn and another set of reviews, at most twice. Reviewers only run after the
   checks pass. A fix job uses no agents.
+
+## Credits
+
+- Based on zazencodes' [software-factory-claude-code](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code).
+- Expertise in every agent: [ECC](https://github.com/affaan-m/ECC) skills.
+- Pixel art: [World of Codecraft](https://github.com/kevinpardo/world-of-codecraft) by Kevin Pardo, MIT. See the [art notice](factory/world/art/NOTICE.md).
