@@ -16,6 +16,7 @@ nothing repo-specific themselves.
 | Dev server | `PORT=3000 npm start` → http://[::1]:3000 (binds IPv6 loopback; `HOST=127.0.0.1` to override) |
 | Tests | `npm test` (`node --test "test/**/*.test.js"`) |
 | Lint | `npm run lint` (syntax check) |
+| Model check | `bash factory/formal.sh` (specs this branch affects; `--all` for every spec). Needs `@informalsystems/quint`, Java 21+ and systemd; does nothing while `specs/` is empty |
 | Full gate | `bash factory/checks.sh` (must pass before review and merge) |
 
 ## Conventions
@@ -24,12 +25,16 @@ nothing repo-specific themselves.
 - Validate all input at the boundary. Cap body sizes. Keep store objects immutable.
 - UI: semantic HTML, labelled controls, `aria-live` for async updates, respect `color-scheme`.
 - Use `textContent` for user content, never `innerHTML`.
+- UI paths (a diff outside them is server-only): `public/`.
+- `specs/*.qnt`, if any, are Quint models of flows where timing matters (queues, claims, retries, once-only sends). If you change a file that a spec lists with `@models`, update the model too. Tests are still required: a model checks the design, not the code. CI must then check out full history (`fetch-depth: 0`) and install Quint and Java.
 - Do not add dependencies without saying so in the spec or build notes.
 
 ## Factory
+- Repo settings are in `factory/config.json`: `baseBranch` (jobs are cut from it and merge into it), `ciWorkflow` (must pass before a merge) and `lockName` (prefix of the lock files in `/tmp`).
+- `factory/job.mjs` runs the job steps and needs `flock` and `timeout` (Linux). One epic is one branch and one PR.
 - Push only through `bash factory/push.sh factory/<job-id> <worktree>`. Raw `git push` is denied, and `main` is never pushed by agents.
 - CI (`.github/workflows/checks.yml`) runs `factory/checks.sh` on every PR and push to `main`.
-- Runtime state (`factory/board.json`, `factory/jobs/*`) and worktrees (`.worktrees/`) are git-ignored.
+- Runtime state (`factory/board.json`, `factory/followups.md`, `factory/jobs/*`) and worktrees (`.worktrees/`) are git-ignored.
 - `factory/`, `.claude/` and `AGENTS.md` are factory infrastructure. Feature jobs must not modify them.
 - **Researcher** (`.claude/agents/researcher.md`): has WebSearch and WebFetch,
   and no Bash. It writes only its own `research.md` (job,
@@ -45,9 +50,12 @@ nothing repo-specific themselves.
   human-only: a human adds a domain there. The orchestrator
   (and `/grill`) also runs the git-only Research integrity gate in
   `.claude/skills/factory/SKILL.md` as a second check.
+- **Builder**: `factory/hooks/builder-guard.mjs` blocks file writes outside its job's worktree
+  and its own `build.md`. Bash is not covered.
 - **Exception: self-improvement.** An issue labelled `factory:self` may modify
   factory infrastructure (`factory/`, `.claude/agents/`, `.claude/skills/`, `AGENTS.md`).
   These jobs always ESCALATE, and a human merges them. Even `factory:self` jobs
   must **never** modify the factory's own guardrails: `.claude/settings.json`
-  (permissions), `.github/` (CI), `factory/checks.sh` (the gate) and
-  `factory/push.sh` (push guard). Changes to those are human-only.
+  (permissions), `.github/` (CI), `factory/checks.sh` (the gate),
+  `factory/push.sh` (push guard), `factory/pr.mjs`, `factory/tracker/` and
+  `factory/hooks/`. Changes to those are human-only.

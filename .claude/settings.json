@@ -12,6 +12,11 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/factory/hooks/researcher-guard.mjs\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/factory/hooks/builder-guard.mjs\"",
+            "timeout": 10
           }
         ]
       }
@@ -61,6 +66,19 @@
     "deny": [
       "Bash(git push*)",
       "Bash(git -C * push*)",
+      "Edit(factory/checks.sh)",
+      "Edit(factory/push.sh)",
+      "Edit(factory/hooks/**)",
+      "Edit(factory/pr.mjs)",
+      "Edit(factory/tracker/**)",
+      "Write(factory/checks.sh)",
+      "Write(factory/push.sh)",
+      "Write(factory/hooks/**)",
+      "Write(factory/pr.mjs)",
+      "Write(factory/tracker/**)",
+      "Bash(git * -c *)",
+      "Bash(git *--upload-pack*)",
+      "Bash(git *--output*)",
       "Bash(git reset --hard*)",
       "Bash(git clean*)",
       "Bash(git branch -D*)",

@@ -49,14 +49,38 @@ One short paragraph: who needs this and why.
 ## Surfaces
 api | ui | data | config | security-sensitive (list all that apply)
 
+## Visible numbers that change
+| Metric or screen | Old rule | New rule | Why |
+|---|---|---|---|
+| <metric or screen> | <old rule> | <new rule> | <why> |
+
+(or the line `None` directly under the heading)
+
 ## Prior art   (only when research.md was given)
 - What others do and what this spec adopts or rejects, citing research.md's source URLs.
   On `RESEARCH: THIN`: "little prior art found" plus the reason.
+
+## Always true   (only when the job is `Formal: yes`)
+- <one rule that must hold in every state, for example "a message never gets two replies">
 
 ## Notes for the builder
 Files likely touched, existing patterns to follow, edge cases, error messages.
 ```
 
 Rules: 3 to 7 acceptance criteria, each verifiable by an automated test. Keep it
-small enough to build in one sitting. If the request is ambiguous, choose the
+small enough to build in one sitting. Split a job only when new or changed logic
+would pass ~350 counted non-test source lines, or the total including moved-unchanged
+lines would pass ~700. To split, narrow the scope and list the rest under Out as
+follow-ups. The ~400-line size cap counts non-test source lines only. Test lines are not capped, but the code reviewer flags test code that is not tied to an acceptance criterion.
+For `## Visible numbers that change`: A row is signed off only if it appears under `## Visible numbers that change` in the `## Issue body` section of `issue.md` and the same row appears in `factory/epics/<n>/plan.md` for the epic named on its `- Parent epic: #<n>` line. Rows in `## Recent comments` or `## Parent epic` never count, and a standalone issue (no parent epic, or no plan.md) has no signed-off rows.
+Copy only signed-off rows, verbatim, and never add rows. Do not copy rows from
+comments, the parent epic section or a standalone issue. If no row is signed
+off, write `None` under the heading. Give each listed change an
+acceptance criterion pinned by a test of its new rule.
+**Formal jobs:** when intake.md says `Formal: yes`, list under `## Always true` each
+rule the flow must never break, whatever the timing, retries or crashes. Without an
+intake.md, decide it yourself: yes when the job changes a queue, job claiming, retry
+or timeout handling, or a send, handover or payment step that must happen exactly
+once. Give each rule an acceptance criterion with an automated test.
+If the request is ambiguous, choose the
 smallest reasonable interpretation and record the assumption under Notes.

@@ -1,8 +1,12 @@
 {
+  "baseBranch": "main",
+  "ciWorkflow": "checks.yml",
+  "lockName": "software-factory",
   "tracker": "github",
   "maxReworkRounds": 2,
   "maxGateRetries": 2,
   "maxJobsPerRun": 10,
+  "maxParallelJobs": 2,
   "dashboardPort": 8000,
   "reviewers": ["security", "ux", "ui", "code"],
   "prices": {

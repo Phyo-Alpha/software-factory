@@ -5,12 +5,12 @@
   "description": "Claude Code software factory (ECC-powered) with a tiny demo Notes app as its target.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.11"
   },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test \"test/**/*.test.js\"",
-    "lint": "node --check src/server.js && node --check src/notes.js && node --check factory/serve.mjs && node --check factory/pr.mjs && node --check factory/tracker/index.mjs && node --check factory/tracker/github.mjs && node --check factory/hooks/researcher-guard.mjs && node --check factory/world/model.mjs && node --check factory/hooks/activity.mjs && node --check factory/world/sprites.mjs && node --check factory/world/view.mjs && node --check factory/world/activity.mjs",
+    "lint": "node --check src/server.js && node --check src/notes.js && node --check factory/serve.mjs && node --check factory/pr.mjs && node --check factory/tracker/index.mjs && node --check factory/tracker/github.mjs && node --check factory/config.mjs && node --check factory/epic.mjs && node --check factory/job.mjs && node --check factory/job-run.mjs && node --check factory/job-land.mjs && node --check factory/hooks/builder-guard.mjs && node --check factory/hooks/researcher-guard.mjs && node --check factory/world/model.mjs && node --check factory/hooks/activity.mjs && node --check factory/world/sprites.mjs && node --check factory/world/view.mjs && node --check factory/world/activity.mjs",
     "check": "bash factory/checks.sh",
     "factory:dashboard": "node factory/serve.mjs"
   }

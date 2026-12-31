@@ -111,6 +111,7 @@ One sentence: the observable outcome.
 
 ## Notes for the builder
 Files likely touched (from round 2), patterns to reuse, technical risk.
+Lint must pass with no new disables unless each carries a reason.
 ```
 
 On **File it**:
@@ -120,7 +121,8 @@ On **File it**:
   to run `/factory plan <n>`.
 - Change to factory infrastructure (`factory/`, `.claude/`, `AGENTS.md`): add
   `--self` (labelled `factory:self` and not queued). Remind the user that the
-  guardrails (`settings.json`, `.github/`, `checks.sh`, `push.sh`) are human-only.
+  guardrails (`settings.json`, `.github/`, `checks.sh`, `push.sh`, `pr.mjs`,
+  `tracker/`, `hooks/`) are human-only.
 
 End with the issue URL and the next command to run.
 
