@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/hero.svg" width="100%" alt="Software Factory: you file an issue, a crew of AI agents ships it">
+<img src="docs/hero.svg" width="100%" alt="Software Factory: you bring the idea, a crew of AI agents ships it">
 
 [![checks](https://github.com/Phyo-Alpha/software-factory/actions/workflows/checks.yml/badge.svg)](https://github.com/Phyo-Alpha/software-factory/actions/workflows/checks.yml)
 ![Built for Claude Code](https://img.shields.io/badge/built_for-Claude_Code-d97757)
@@ -12,9 +12,10 @@
 
 </div>
 
-Label a GitHub issue `factory`, type `/factory run`, and the crew takes it from there:
-they question the request, write a spec, build it test-first, review it from four angles
-and merge it. If something is risky, they stop and ask you.
+Type `/factory propose <idea>`. Claude interviews you and writes the GitHub issue. Then
+type `/factory run`, and the crew takes it from there: they check the request, write a
+spec, build it test-first, review it from four angles and merge it. If something is
+risky, they stop and ask you.
 
 | | |
 |---|---|
@@ -27,8 +28,9 @@ and merge it. If something is risky, they stop and ask you.
 
 ## How it works
 
-<img src="docs/flow.svg" width="100%" alt="Flow chart. An issue goes to intake, which can ask the author or decline. Then the researcher, only when needed, the spec writer and the builder. The checks gate sends failures back to the builder. Four reviews run at once and can ask for changes, at most twice. The approver then merges the work or hands it to you.">
+<img src="docs/flow.svg" width="100%" alt="Flow chart. You bring an idea to /factory propose, and Claude writes the issue. The issue goes to intake, which can ask the author or decline. Then the researcher, only when needed, the spec writer and the builder. The checks gate sends failures back to the builder. Four reviews run at once and can ask for changes, at most twice. The approver then merges the work or hands it to you.">
 
+- **Already have an issue?** Label it `factory`, and the next `/factory run` picks it up.
 - **No GitHub?** `/factory <feature>` and `/factory next` run a local job. It starts at
   the spec writer, with no intake, no research and no PR.
 - **Server-only change?** The UI review is skipped, and so is UX, unless text or numbers
