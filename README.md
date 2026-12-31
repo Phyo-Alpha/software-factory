@@ -1,8 +1,10 @@
 # Software Factory (Claude Code + ECC)
 
-Type `/factory <feature>`. Agents write a spec, build it test-first on its own
-branch, pass a deterministic checks gate, get four parallel reviews, and an
-approver either merges to `main` or hands the job to you. Watch it all live.
+Label a GitHub issue `factory` and type `/factory run`, or type `/factory <feature>`
+to work without GitHub. Agents check the request, research it when needed, write a
+spec and build it test-first on its own branch. The work then has to pass a
+deterministic checks gate and up to four parallel reviews. An approver merges it to the
+base branch or hands it to you. Watch it all live.
 
 Based on zazencodes' [software-factory-claude-code](https://github.com/zazencodes/zazencodes-season-3/tree/main/src/software-factory-claude-code).
 Every agent here has **ECC skills preloaded**, so the reviewers apply ECC's
@@ -13,26 +15,36 @@ security, accessibility, design and coding-standards playbooks.
 ## The loop
 
 ```
-feature → spec-writer → builder ─► checks.sh ─FAIL─► builder
-                           ▲           │ PASS
-                           │   security · ux · ui · code  (parallel; ux and ui
-                           │           │                 skipped on server-only diffs)
-                           │           │ WAIT FOR ALL
-                           └── CHANGES (max 2 reworks)
-                                       │ all PASS
-                                    approver ─ APPROVE ─► merge (re-checked) ─► main
-                                             └ ESCALATE ─► needs-human
+issue ─► intake ─► researcher ─► spec-writer ─► builder ─► checks gate ─FAIL─► builder
+           │       (only when                     ▲            │ PASS
+           │        intake asks)                  │   security · code · ux · ui  (parallel)
+           │                                      │            │ WAIT FOR ALL
+           ├ NEEDS-INFO ─► author                 └─ CHANGES ──┤ (max 2 reworks)
+           └ REJECT                                            │ all PASS
+                                                            approver
+                                                               ├ APPROVE ──► PR, CI, merge
+                                                               └ ESCALATE ─► needs-human
 ```
 
-| Agent | Model | ECC skills preloaded |
-|-------|-------|----------------------|
-| spec-writer | opus | product-lens |
-| builder | opus | tdd-workflow, coding-standards, verification-loop |
-| reviewer-security | opus | security-review |
-| reviewer-ux | sonnet | accessibility (WCAG 2.2 AA) |
-| reviewer-ui | sonnet | frontend-design-direction, make-interfaces-feel-better |
-| reviewer-code | sonnet | coding-standards |
-| approver | opus | verification-loop |
+- **Local jobs** (`/factory <feature>`, `/factory next`) start at the spec-writer: no
+  intake, no research and no PR.
+- **UX and UI reviews** are skipped when the diff is server-only. UX still runs when text
+  or numbers that users see change. Security and code reviews always run.
+- **Epics** go through the planner first. It splits the epic into sub-issues, with the
+  researcher's help if it asks for it, and you approve the plan.
+
+| Agent | Model | ECC skills preloaded | Job |
+|-------|-------|----------------------|-----|
+| intake | sonnet | product-lens | Accepts, questions or rejects an issue. Sets its risk, and whether it needs research or a formal model |
+| researcher | sonnet | deep-research, market-research, search-first | Finds prior art on the web and writes a cited `research.md`. The only agent with web tools; at most once per job |
+| planner | opus | blueprint, product-lens | Splits an epic into ordered sub-tasks |
+| spec-writer | opus | product-lens | Writes testable acceptance criteria |
+| builder | opus | tdd-workflow, coding-standards, verification-loop | Builds it test-first in its own worktree |
+| reviewer-security | opus | security-review | Security |
+| reviewer-code | sonnet | coding-standards | Correctness, tests, maintainability |
+| reviewer-ux | sonnet | accessibility (WCAG 2.2 AA) | Usability and accessibility |
+| reviewer-ui | sonnet | frontend-design-direction, make-interfaces-feel-better | Visual design |
+| approver | opus | verification-loop | Approves the merge or escalates to you |
 
 ## Install from scratch
 
@@ -152,52 +164,48 @@ runs go on while you are away, add these to `permissions.allow` yourself:
 
 ## Commands
 
-**Fix.** `/factory fix <n>` (or `fix <text>`) makes a small change to an existing
-feature in one step: no spec and no reviewers, but the checks gate and CI still run.
+| Command | What it does |
+|---------|--------------|
+| `/factory propose <idea>` or `/grill <idea>` | Interviews you, then files an issue, an epic or a `factory:self` issue. May use the researcher |
+| `/factory run` | Builds ready issues, at most 10 per run and 2 at a time |
+| `/factory run <n>` | Builds one issue |
+| `/factory fix <n>` or `fix <text>` | Small change to an existing feature: no intake, spec or reviews, but the checks gate and CI still run |
+| `/factory plan <epic#>` | Planner writes `factory/epics/<n>/plan.md` for you to review |
+| `/factory plan approve <epic#>` | Files the plan as sub-issues with blocked-by links |
+| `/factory <feature>` | Local job: no issue and no PR, merged locally |
+| `/factory next` | Local job from the first unchecked item in `factory/backlog.md` |
+| `/factory approve <job-id>` | Merges a job that waits for you. For an epic, use `<NNN>-epic-<n>` |
+| `/factory rework <job-id> <note>` | Sends a job back to the builder with your feedback |
+| `/factory status` | Jobs, ready issues and open follow-ups |
 
-**Epics.** All tasks of an epic land in one branch with one pull request, which merges
-when the last task is in. If any task escalated, you get that one PR with all reasons.
-`/factory approve <NNN>-epic-<n>` merges it.
+**Pull requests.** A single issue gets its PR once the reviews pass and the approver has
+decided. On APPROVE the factory syncs the base branch, waits for CI on that exact commit
+and merges. On ESCALATE the PR waits for you.
 
-**Propose (grill).** Not sure what you want yet? `/grill <idea>` (or
-`/factory propose <idea>`) interviews you in short multiple-choice rounds:
-problem, edge cases, constraints, size. It then files a ready-to-build issue
-(`factory`), an epic (`factory:epic`, then `/factory plan`), or a `factory:self`
-issue. It also triggers by itself when you describe a new feature in this repo.
+**Epics.** All tasks of an epic share one branch and one PR, which stays a draft until
+the last task is in. A task can start once the tasks that block it are in that branch. If
+any task escalated, you get that one PR with all the reasons.
 
-**Issue mode (v2).** Label GitHub issues `factory` and the factory builds them
-as PRs that close the issue:
-```
-/factory run                     work through ready issues (labelled, open, no open blockers)
-/factory run <n>                 one issue now
-/factory plan <epic#>            planner breaks an epic into sub-tasks (writes factory/epics/<n>/plan.md)
-/factory plan approve <epic#>    file them as sub-issues with blocked-by links
-```
-An issue goes through intake (ACCEPT / NEEDS-INFO / REJECT), then spec, build,
-checks, reviews and approver. The result is a draft PR, then a merge after CI,
-or `factory:needs-human`. Blocked sub-issues are never picked up, so a merge
-unblocks the next step automatically.
+**Labels**
 
-**Local mode (v1)** still works without GitHub:
-```
-/factory <feature>               new job through the loop
-/factory next                    first unchecked item in factory/backlog.md
-/factory approve <job-id>        merge a needs-human job (PR or local)
-/factory rework <job-id> <note>  send a job back with your feedback
-/factory status                  table of jobs + ready issues
-```
-
-**Labels:** `factory` (queue), `factory:in-progress`, `factory:needs-info` (remove
-it after answering to re-queue), `factory:needs-human`.
+| Label | Meaning |
+|-------|---------|
+| `factory` | In the queue |
+| `factory:epic` | An epic, for `/factory plan` |
+| `factory:self` | Changes the factory itself. A human always merges it |
+| `factory:in-progress` | Being built |
+| `factory:needs-info` | Waits for the author. Remove it after answering, to queue the issue again |
+| `factory:needs-human` | Waits for your decision |
 
 ## Layout
 
 ```
-.claude/skills/factory/SKILL.md   orchestrator (only writer of board.json)
-.claude/agents/*.md               9 agents (intake, planner, spec-writer, builder, 4 reviewers, approver)
-.claude/settings.json             permissions (raw push denied) + GateGuard tuning
-.github/workflows/checks.yml      CI: same gate on every PR
-factory/checks.sh                 deterministic gate: lint + tests
+.claude/skills/factory/SKILL.md   orchestrator: runs the loop and spawns the agents
+.claude/skills/grill/SKILL.md     interview that turns an idea into an issue
+.claude/agents/*.md               10 agents (see the table above)
+.claude/settings.json             permissions (raw push denied), write guards, GateGuard tuning
+.github/workflows/checks.yml      CI: same gate on every PR and on pushes to main
+factory/checks.sh                 deterministic gate: lint, model check, tests
 factory/push.sh                   the only way agents push (factory/* branches, never force)
 factory/job.mjs                   job steps: start, board, chips, gate, land, follow-ups (locked, time-capped)
 factory/job-land.mjs              start and land: standalone jobs, and one branch and PR per epic
@@ -205,15 +213,22 @@ factory/job-run.mjs               bounded command runner and the shared locks
 factory/formal.sh                 Quint model check for specs/*.qnt (skipped when there are none)
 factory/hooks/                    write guards for the researcher and builder, optional activity log
 factory/followups.md              non-blocking review follow-ups, collected per job (git-ignored)
+factory/epic.mjs                  checks a plan, files it as sub-issues, puts the epic on the board
 factory/pr.mjs                    draft PR "Closes #n", ready, merge-after-CI
 factory/tracker/                  tracker adapter: index.mjs (interface + CLI), github.mjs
+factory/config.mjs                reads and checks the repo settings in config.json
 factory/config.json               baseBranch, ciWorkflow, lockName, tracker, limits, prices
 factory/backlog.md                queue for /factory next
-factory/dashboard.html + serve.mjs  live board (zero deps, read-only, loopback only)
-factory/jobs/<id>/                issue.md, intake.md, spec.md, build.md, round-N/{checks,review-*}.md, decision.md
-factory/epics/<n>/                epic.md, plan.md, filed.json (git-ignored)
+factory/dashboard.html, dashboard-epics.mjs, serve.mjs, world/
+                                  live board and village view (zero deps, read-only, loopback only)
+factory/board.json                state of every job and epic (git-ignored)
+factory/jobs/<id>/                issue.md, intake.md, research.md, spec.md, build.md,
+                                  round-N/{checks,review-*}.md, decision.md (git-ignored)
+factory/epics/<n>/                epic.md, research.md, plan.md, filed.json (git-ignored)
+factory/proposals/                drafts from propose and /grill (git-ignored)
 .worktrees/<id>/                  one git worktree per job (git-ignored)
 AGENTS.md                         stack, commands and conventions every agent reads first
+src/, public/, test/              the demo Notes app, and the tests of the app and the factory
 docs/PLAN.md                      design and the v2/v3 roadmap
 ```
 
@@ -253,6 +268,9 @@ On a factory agent's SubagentStop it also logs one `cost` line per model (tokens
 - **GateGuard:** project settings turn off ECC's fact-forcing prompts for Edit/Write
   and routine Bash, so factory agents don't spend tokens restating facts. ECC's
   destructive-command checks stay on. Takes effect for sessions started in this folder.
-- **Localhost:** servers and tests bind IPv6 `::1`, because IPv4 loopback is blocked on this VPS.
-- **Cost:** a job is roughly 7–12 agent runs (3 opus + 4 reviewers per round).
-  Reviewers only run after checks pass, and rework is capped at 2 rounds.
+- **Localhost:** servers and tests bind IPv6 `::1`, because IPv4 loopback is blocked on the VPS
+  this was built on. Set `HOST`, `TEST_HOST` or `FACTORY_HOST` to change it.
+- **Cost:** an issue job without rework is 6 to 9 agent runs: intake, spec-writer, builder,
+  2 to 4 reviewers and approver, plus the researcher when needed. Each rework adds a
+  builder turn and another set of reviews, at most twice. Reviewers only run after the
+  checks pass. A fix job uses no agents.
