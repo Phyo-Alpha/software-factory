@@ -23,6 +23,9 @@ files. ECC (Everything Claude Code) supplies the expertise inside each agent.
 
 | Agent              | Model  | Writes                        | Preloaded ECC skills                                              |
 |--------------------|--------|-------------------------------|-------------------------------------------------------------------|
+| intake             | sonnet | `intake.md`                   | `ecc:product-lens`                                                |
+| researcher         | sonnet | `research.md`                 | `ecc:deep-research`, `ecc:market-research`, `ecc:search-first`    |
+| planner            | opus   | `plan.md`                     | `ecc:blueprint`, `ecc:product-lens`                               |
 | spec-writer        | opus   | `spec.md`                     | `ecc:product-lens`                                                |
 | builder            | opus   | commits + `build.md`          | `ecc:tdd-workflow`, `ecc:coding-standards`, `ecc:verification-loop` |
 | reviewer-security  | opus   | `round-N/review-security.md`  | `ecc:security-review`                                             |
@@ -80,6 +83,6 @@ or `ecc:postgres-patterns` when the repo has SQL.
 | Token burn from parallel opus agents | Cheaper models for the ux, ui and code reviewers. Reviewers only run when checks pass. Rework capped at 2 |
 | Agent "fixes" without proving it | Builder must map each acceptance criterion to a test (ECC tdd-workflow). Gate re-runs on the merge result |
 | Bad merge to main | Merge uses `--no-commit`. If checks fail, `merge --abort` and the job goes to needs-human |
-| Prompt injection via feature text or repo content | Agents treat spec and repo text as data. No agent has push or network tools. `git push` denied in settings |
+| Prompt injection via feature text or repo content | Agents treat spec and repo text as data. Only the researcher has web tools; it has no Bash, a domain allowlist and a write guard. `git push` denied in settings |
 | ECC hooks (GateGuard) costing tokens in subagents | `.claude/settings.json` sets `ECC_DISABLED_HOOKS=pre:edit-write:gateguard-fact-force` and `GATEGUARD_BASH_ROUTINE_DISABLED=1`. Destructive-command checks stay active |
 | IPv4 loopback blocked on the VPS | App, tests and dashboard bind `::1` by default (`HOST`, `TEST_HOST`, `FACTORY_HOST` override) |
