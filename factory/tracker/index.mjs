@@ -7,7 +7,9 @@
 // Interface (ids are strings; GitHub uses the issue number):
 //   ready()                      -> Task[]   buildable now, oldest first
 //   get(id)                      -> TaskDetail (body, blockedBy, children, parentIssue, comments)
-//   start(id) | release(id)      -> mark in progress / clear factory state after merge
+//   start(id)                    -> mark in progress
+//   release(id, { pr })          -> after merge: clear factory state, close as done,
+//                                   record the PR, close the parent when its last child closes
 //   needsHuman(id, reason) | needsInfo(id, question) | reject(id, reason)
 //   comment(id, text)
 //   createChild(parentId, title, body) -> Task   new queued sub-task of an epic
@@ -21,7 +23,8 @@ const USAGE = `usage: node factory/tracker/index.mjs <command> [args]
   ready                                    JSON list of buildable tasks
   get <id> [--md]                          one task as JSON, or markdown (for JOB/issue.md)
   start <id>                               mark in progress
-  release <id>                             clear factory state (after merge)
+  release <id> [--pr <url>]                after merge: close as done, record the PR,
+                                           close the parent epic when its last child closes
   needs-human <id> <reason>                escalate to a human
   needs-info <id> <questionFile>           ask the author (question read from a file)
   reject <id> <reason>                     decline and remove from the queue
@@ -61,6 +64,14 @@ export function toMarkdown(task) {
   return `${lines.join('\n')}\n`;
 }
 
+/** Parse `release <id> [--pr <url>]`; anything else throws with the usage text. */
+export function parseReleaseArgs(args) {
+  const [id, flag, pr, ...rest] = args;
+  const valid = id && !id.startsWith('--') && (flag === undefined || (flag === '--pr' && pr && !rest.length));
+  if (!valid) throw new Error(`invalid release arguments\n\n${USAGE}`);
+  return { id, pr };
+}
+
 async function main([command, ...args]) {
   const need = (n) => {
     if (args.length < n) throw new Error(`missing arguments\n\n${USAGE}`);
@@ -77,7 +88,10 @@ async function main([command, ...args]) {
       return print(args[1] === '--md' ? toMarkdown(task) : task);
     }
     case 'start': need(1); return tracker.start(args[0]);
-    case 'release': need(1); return tracker.release(args[0]);
+    case 'release': {
+      const { id, pr } = parseReleaseArgs(args);
+      return tracker.release(id, { pr });
+    }
     case 'needs-human': need(2); return tracker.needsHuman(args[0], args.slice(1).join(' '));
     case 'needs-info': need(2); return tracker.needsInfo(args[0], await text(args[1]));
     case 'reject': need(2); return tracker.reject(args[0], args.slice(1).join(' '));

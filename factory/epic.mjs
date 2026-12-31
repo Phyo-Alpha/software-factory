@@ -119,6 +119,80 @@ export function topoOrder(tasks) {
   return ordered;
 }
 
+const FILES_HEADING = /^##[^\S\r\n]+Files[^\S\r\n]*$/;
+const NEXT_HEADING = /^##[^\S\r\n]/;
+const BULLET = /^\s*[-*][^\S\r\n]+(.*)$/;
+
+const cleanPath = (raw) => raw.trim().replace(/^`(.*)`$/, '$1').trim().replace(/^\.\//, '');
+
+/**
+ * Lists the repo-relative paths under a task body's `## Files` heading, one per
+ * `- ` or `* ` bullet, up to the next `## ` heading. Non-bullet lines are ignored.
+ * A body without the heading gives `[]`.
+ * @param {string} body task body
+ * @returns {string[]} unique paths in body order
+ */
+export function taskFiles(body) {
+  const lines = body.split(/\r?\n/);
+  const start = lines.findIndex((line) => FILES_HEADING.test(line));
+  if (start === -1) return [];
+  const files = [];
+  for (const line of lines.slice(start + 1)) {
+    if (NEXT_HEADING.test(line)) break;
+    const bullet = line.match(BULLET);
+    const path = bullet ? cleanPath(bullet[1]) : '';
+    if (path && !files.includes(path)) files.push(path);
+  }
+  return files;
+}
+
+/** Test files may be shared freely: they rarely conflict. */
+function mustBeOrdered(path) {
+  const base = path.slice(path.lastIndexOf('/') + 1);
+  return !(/^tests?\//.test(path) || base.includes('.test.') || base.includes('.spec.'));
+}
+
+function ancestorSets(tasks) {
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const memo = new Map();
+  const ancestors = (key) => {
+    if (memo.has(key)) return memo.get(key);
+    const found = new Set();
+    for (const ref of byKey.get(key).blockedBy) {
+      if (!byKey.has(ref)) continue;
+      found.add(ref);
+      for (const up of ancestors(ref)) found.add(up);
+    }
+    memo.set(key, found);
+    return found;
+  };
+  return new Map(tasks.map((t) => [t.key, ancestors(t.key)]));
+}
+
+/**
+ * Warns about sibling tasks that list the same non-test file under `## Files` while
+ * neither is blocked by the other, directly or transitively: their jobs could run at
+ * once and collide at merge time. Pairs come in plan order, one line per shared path.
+ * Expects a cycle-free plan (parsePlan checks that first).
+ * @param {Array<{ key: string, body: string, blockedBy: string[] }>} tasks
+ * @returns {string[]} warning lines
+ */
+export function overlapWarnings(tasks) {
+  const files = tasks.map((t) => taskFiles(t.body).filter(mustBeOrdered));
+  const ancestors = ancestorSets(tasks);
+  const warnings = [];
+  tasks.forEach((a, i) => {
+    tasks.slice(i + 1).forEach((b, offset) => {
+      if (ancestors.get(a.key).has(b.key) || ancestors.get(b.key).has(a.key)) return;
+      const theirs = new Set(files[i + 1 + offset]);
+      for (const path of files[i].filter((p) => theirs.has(p))) {
+        warnings.push(`warning: tasks "${a.key}" and "${b.key}" both change ${path}, but neither is blocked by the other`);
+      }
+    });
+  });
+  return warnings;
+}
+
 async function readPlan(n, dir) {
   try {
     return await readFile(join(dir, 'plan.md'), 'utf8');
@@ -128,9 +202,13 @@ async function readPlan(n, dir) {
   }
 }
 
-/** Reads and validates plan.md for epic `n`. Makes no tracker calls. */
+/**
+ * Reads and validates plan.md for epic `n`. Makes no tracker calls.
+ * @returns {Promise<{ epic: number|undefined, tasks: Array<object>, warnings: string[] }>} warnings never fail validation
+ */
 export async function validateEpic(n, { dir = epicDir(n) } = {}) {
-  return parsePlan(await readPlan(n, dir), n);
+  const plan = parsePlan(await readPlan(n, dir), n);
+  return { ...plan, warnings: overlapWarnings(plan.tasks) };
 }
 
 async function loadFiled(dir) {
@@ -322,8 +400,9 @@ async function main([command, n, ...extra]) {
   if (!['validate', 'file'].includes(command) || extra.length) throw new Error(USAGE);
   assertEpicNumber(n);
   if (command === 'validate') {
-    const { tasks } = await validateEpic(n);
+    const { tasks, warnings } = await validateEpic(n);
     process.stdout.write(`plan for epic #${n} is valid: ${tasks.length} task${tasks.length === 1 ? '' : 's'}\n`);
+    for (const warning of warnings) process.stdout.write(`${warning}\n`);
     return;
   }
   await fileEpic(n, { tracker: await loadTracker() });

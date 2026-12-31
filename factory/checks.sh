@@ -9,6 +9,9 @@ cd "$(dirname "$0")/.."
 echo "== lint (syntax check)"
 npm run --silent lint
 
+echo "== formal (Quint, only when a modelled flow changed)"
+bash factory/formal.sh
+
 echo "== tests"
 npm test --silent
 

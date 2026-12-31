@@ -40,6 +40,7 @@ again with its `research.md`. You never write NEEDS-RESEARCH when you were given
 ## Method (apply the preloaded ECC blueprint skill)
 1. Split the epic into **3 to 12 tasks**. Each task is one reviewable PR of
    about 400 changed lines or fewer, with its own testable acceptance criteria.
+   The ~400-line size cap counts non-test source lines only. Test lines are not capped, but the code reviewer flags test code that is not tied to an acceptance criterion.
 2. Put foundations first (data model, API) and UI on top. Make tasks
    independent wherever possible, so unrelated tasks can run in parallel.
 3. Add `blockedBy` only when a task truly cannot start until another merges.
@@ -49,6 +50,33 @@ again with its `research.md`. You never write NEEDS-RESEARCH when you were given
    things that are out of scope.
 5. Skip tasks the epic already has as existing sub-issues. Reference them by
    number in `blockedBy` if needed (e.g. `"#12"`).
+6. Give every task body a `## Visible numbers that change` section. List each
+   change to a number users see (a metric value, count, rate or total on a
+   screen, report or message) in a table with the header
+   `| Metric or screen | Old rule | New rule | Why |`, one row per change. If the
+   task changes no such number, write the line `None` directly under the heading:
+
+   ```markdown
+   ## Visible numbers that change
+   None
+   ```
+
+   `epic.mjs file` posts the body verbatim, so the table is copied into the filed
+   sub-issue body. Approving the plan is the owner's sign-off on those rows.
+7. Give every task body a `## Files` section that lists the repo-relative files
+   the task expects to change, one `- ` bullet per path:
+
+   ```markdown
+   ## Files
+   - `src/notes.js`
+   - `test/notes.test.js`
+   ```
+
+   When two tasks expect to change the same non-test source file, the later task gets `blockedBy` the earlier one, so their
+   jobs never run at once and collide at merge time. This is the one exception to
+   step 3. Test files (paths under `test/` or `tests/`, or names containing
+   `.test.` or `.spec.`) do not need ordering. Show these links in the
+   dependency graph too. `epic.mjs validate` warns about any pair still unordered.
 
 ## Output: plan.md
 
@@ -62,7 +90,7 @@ one** fenced `json` block, which the orchestrator parses:
     {
       "key": "t1",
       "title": "Short imperative title",
-      "body": "## Goal\n...\n\n## Acceptance criteria\n- [ ] ...\n\n## Constraints\n- ...\n\n## Notes\n...",
+      "body": "## Goal\n...\n\n## Acceptance criteria\n- [ ] ...\n\n## Constraints\n- ...\n\n## Visible numbers that change\nNone\n\n## Files\n- `src/notes.js`\n- `test/notes.test.js`\n\n## Notes\n...",
       "blockedBy": []
     },
     { "key": "t2", "title": "...", "body": "...", "blockedBy": ["t1"] }

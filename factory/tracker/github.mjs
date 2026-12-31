@@ -3,6 +3,7 @@
 // from `gh auth login` and arguments are never shell-interpreted.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { BASE_BRANCH } from '../config.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -16,6 +17,16 @@ export const LABELS = Object.freeze({
 });
 const STATE_LABELS = [LABELS.inProgress, LABELS.needsHuman, LABELS.needsInfo];
 const COMMENT_PREFIX = '🏭 **factory:** ';
+
+// Release and epic-close comment text. The markers find an earlier comment, so a
+// retried release neither posts twice nor loses the PR a child was merged by.
+const RELEASE_MARKER = `merged into \`${BASE_BRANCH}\` `;
+const EPIC_MARKER = 'all sub-issues are closed';
+const PR_URL = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
+const RELEASED_BY = /merged into `[^`]+` by (https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+)/;
+const releaseText = (n, pr) =>
+  `${RELEASE_MARKER}${pr ? `by ${pr}` : '(PR unknown)'}.`;
+const epicText = (lines) => `${EPIC_MARKER}, so closing this epic.\n\n${lines.join('\n')}`;
 
 // `gh` failure classes:
 //   connect   - the request never left (dial, DNS, TLS handshake): always safe to retry.
@@ -178,6 +189,32 @@ export function createTracker({ run = ghRunner, repo, sleep = defaultSleep } = {
     return postOnce(() => api(`issues/${n}/comments`, ['-X', 'POST', '-f', `body=${body}`], { idempotent: false }), findComment);
   };
 
+  const factoryComments = async (n, marker) =>
+    ((await api(`issues/${n}/comments?per_page=100`)) ?? [])
+      .map((c) => String(c.body ?? ''))
+      .filter((body) => body.startsWith(`${COMMENT_PREFIX}${marker}`));
+  /** The PR named by the newest release comment on n, or null. */
+  const releasedBy = async (n) =>
+    (await factoryComments(n, RELEASE_MARKER)).map((body) => body.match(RELEASED_BY)?.[1]).filter(Boolean).at(-1) ?? null;
+  // PATCH is not idempotent by method, but closing a closed issue changes nothing.
+  const closeIssue = (n) =>
+    api(`issues/${n}`, ['-X', 'PATCH', '-f', 'state=closed', '-f', 'state_reason=completed'], { idempotent: true });
+
+  /** Close parentId once no child but the released one is open, listing each child's PR. */
+  const closeEpicIfDone = async (parentId, releasedId, pr) => {
+    const epic = await api(`issues/${parentId}`);
+    if (epic.state !== 'open') return;
+    const subs = (await api(`issues/${parentId}/sub_issues?per_page=100`)) ?? [];
+    // The sub-issue list can lag behind the close just sent, so the released child counts as closed.
+    if (subs.some((c) => c.state === 'open' && String(c.number) !== String(releasedId))) return;
+    const lines = await Promise.all(subs.map(async (c) => {
+      const url = String(c.number) === String(releasedId) ? pr ?? await releasedBy(c.number) : await releasedBy(c.number);
+      return url ? `- #${c.number} ${c.title}: ${url}` : `- #${c.number} ${c.title} (no PR)`;
+    }));
+    if (!(await factoryComments(parentId, EPIC_MARKER)).length) await comment(parentId, epicText(lines));
+    await closeIssue(parentId);
+  };
+
   /** Create an issue without duplicating it. Returns { issue, linked } (linked: found under parentId). */
   const createIssue = async ({ title, body, labels, parentId }) => {
     const fields = labels.flatMap((l) => ['-f', `labels[]=${l}`]);
@@ -269,9 +306,28 @@ export function createTracker({ run = ghRunner, repo, sleep = defaultSleep } = {
       await removeLabel(id, LABELS.queue);
       await comment(id, `declined. ${reason}`);
     },
-    async release(id) {
+    /**
+     * After a merge into the base branch: clear factory state, close the issue as done with a
+     * comment naming the PR, and close the direct parent once its last child closes.
+     * "Closes #n" only fires on the default branch and only for one issue, hence the explicit close.
+     * Every step checks first, so a retry after a failure finishes the job.
+     */
+    async release(id, { pr } = {}) {
+      if (pr !== undefined && !(typeof pr === 'string' && PR_URL.test(pr))) throw new Error(`invalid PR url: ${pr}`);
       await removeLabel(id, LABELS.inProgress);
       await removeLabel(id, LABELS.needsHuman);
+      const issue = await api(`issues/${id}`);
+      if (issue.state === 'open') {
+        if (!(await factoryComments(id, RELEASE_MARKER)).length) await comment(id, releaseText(id, pr));
+        await closeIssue(id);
+      }
+      const parentId = parentNumber(issue);
+      if (!parentId) return;
+      try {
+        await closeEpicIfDone(parentId, id, pr);
+      } catch (err) {
+        throw new Error(`closed #${id} but could not close epic #${parentId}: ${errorReason(err)}`, { cause: err });
+      }
     },
     comment,
 

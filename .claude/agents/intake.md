@@ -42,6 +42,7 @@ ACCEPT
 Risk: low | medium | high
 Surfaces: api, ui, data, config, security-sensitive (all that apply)
 Research: yes | no
+Formal: yes | no: <reason>
 
 ## Scope
 What will be built. What was cut and why.
@@ -64,6 +65,11 @@ protocols, a security-sensitive design with known pitfalls. Then add
 `## Research questions` with 2-5 numbered questions, each answerable from public
 sources. Write `Research: no` for small, self-contained changes the repo already
 answers. The orchestrator then spawns the researcher before the spec.
+
+**Formal** (ACCEPT only): write `Formal: yes` when the job changes a queue, job
+claiming, retry or timeout handling, or a send, handover or payment step that must
+happen exactly once. Otherwise write `Formal: no`. Always add the reason. A `yes`
+job needs a Quint model of the flow in `specs/`.
 
 Risk is **high** if it touches auth, permissions, payments, data deletion or
 migrations, secrets, or deploy config. The approver will escalate high-risk jobs.
